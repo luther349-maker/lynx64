@@ -29,5 +29,6 @@ unsigned char modem_dial(const char *host, const char *port);
 void modem_finish(void);
 
 unsigned char kbd_get(void);
+void kbd_reset(void);   /* flush type-ahead + lock SHIFT+C= charset switch */
 
 #endif

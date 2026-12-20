@@ -50,41 +50,54 @@ up4:
     rts
 
 ; Scroll content rows 1..21 down by one row. Destination is one row
-; ahead of source, so copy backward.
+; ahead of source, so copy backward (highest addresses first).
+;
+; The 800 bytes are copied in chunks of 255, 255, 255 and 35 bytes. A
+; 255-byte chunk runs X = $FF..$01 and ends on `dex / bne`, which costs
+; no more code than the 256-byte `dex / bpl` form it replaces. (`bpl`
+; from $FF exits after one pass, which garbled the display whenever the
+; page was scrolled up.) Each chunk's base address is its first byte - 1
+; so that index $01 is that first byte.
+;
+;   chunk   source offsets   base (screen / colour)
+;     3        545..799      $0648 / $DA48
+;     2        290..544      $0549 / $D949
+;     1         35..289      $044A / $D84A
+;     0          0..34      $0428 / $D828   (X = 34..0, ends on bpl)
 _screen_scroll_down:
-    ldx #$1F
-down4:
-    lda $0728,x
-    sta $0750,x
-    lda $DB28,x
-    sta $DB50,x
-    dex
-    bpl down4
-
     ldx #$FF
 down3:
-    lda $0628,x
-    sta $0650,x
-    lda $DA28,x
-    sta $DA50,x
+    lda $0648,x
+    sta $0670,x
+    lda $DA48,x
+    sta $DA70,x
     dex
-    bpl down3
+    bne down3
 
     ldx #$FF
 down2:
-    lda $0528,x
-    sta $0550,x
-    lda $D928,x
-    sta $D950,x
+    lda $0549,x
+    sta $0571,x
+    lda $D949,x
+    sta $D971,x
     dex
-    bpl down2
+    bne down2
 
     ldx #$FF
 down1:
+    lda $044A,x
+    sta $0472,x
+    lda $D84A,x
+    sta $D872,x
+    dex
+    bne down1
+
+    ldx #$22
+down0:
     lda $0428,x
     sta $0450,x
     lda $D828,x
     sta $D850,x
     dex
-    bpl down1
+    bpl down0
     rts

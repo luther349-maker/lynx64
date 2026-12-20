@@ -645,6 +645,7 @@ void main(void)
         cmd = key_to_cmd(c);
         if (cmd == 'q') {
             modem_stop();
+            *(volatile unsigned char *)0x0291 = 0x00;  /* re-enable SHIFT+C= */
             break;
         } else if (cmd == 'b') {
             if (hist_pos > 0) {

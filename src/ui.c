@@ -94,6 +94,7 @@ void ui_init(void)
     *(volatile unsigned char *)0xD020 = C_BLUE;  /* border */
     *(volatile unsigned char *)0xD021 = C_BLUE;  /* background */
     *(volatile unsigned char *)0xD018 = 0x17;    /* lowercase charset at $1800 */
+    kbd_reset();                                 /* lock SHIFT+C=, flush keys */
     for (row = 0; row < 25; ++row)
         clear_row(row, C_WHITE);
     ui_header[0] = 0;
@@ -304,6 +305,7 @@ void ui_draw(void)
     ui_draw_link_row();
     ui_draw_msg_row();
     ui_draw_key_row();
+    kbd_reset();   /* drop keys typed ahead while the page loaded/redrew */
 }
 
 static unsigned char petscii_to_input(unsigned char c)
