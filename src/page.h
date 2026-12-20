@@ -59,7 +59,6 @@ typedef struct {
 void page_reset(Page *p);
 unsigned char page_add_line(Page *p, const char *line,
                             const unsigned char *marks, unsigned char len);
-unsigned char page_line_is_blank(Page *p, unsigned char idx);
 unsigned char page_add_url(Page *p, const char *url);
 const char *page_url(Page *p, unsigned char idx);
 unsigned char page_add_control(Page *p, unsigned char type, unsigned char ref);

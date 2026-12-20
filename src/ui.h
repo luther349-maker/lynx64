@@ -16,6 +16,7 @@ void ui_scroll_content(signed char delta);
 void ui_set_selected(int sel);
 void ui_draw_link_row(void);
 void ui_draw_msg_row(void);
+void ui_draw_progress(unsigned char n);
 void ui_draw_header_row(void);
 void ui_set_header(const char *s);
 void ui_set_msg(const char *s);

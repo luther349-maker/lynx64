@@ -55,20 +55,6 @@ unsigned char page_add_line(Page *p, const char *line,
     return 1;
 }
 
-unsigned char page_line_is_blank(Page *p, unsigned char idx)
-{
-    unsigned char i;
-    const char *row;
-    if (idx >= p->line_count)
-        return 1;
-    row = p->lines[idx];
-    for (i = 0; i < SCREEN_W; ++i) {
-        if (row[i] != ' ')
-            return 0;
-    }
-    return 1;
-}
-
 unsigned char page_add_url(Page *p, const char *url)
 {
     unsigned char idx, i, n;

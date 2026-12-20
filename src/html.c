@@ -51,7 +51,18 @@ static unsigned char page_full;
 static const char *tb_ptr;
 static unsigned int tb_left;
 
+/* Continuation fetch state: re-parse from the start and discard the first
+   line_skip rendered lines before collecting the next page. */
+static unsigned int line_skip;
+static unsigned int skipped_lines;
+static unsigned char last_blank;
+
 /* forward declarations */
+static unsigned char is_collecting(void)
+{
+    return (unsigned char)(skipped_lines >= line_skip);
+}
+
 static void commit_partial(unsigned char len);
 static void wrap_full_line(void);
 static void flush_current_line(void);
@@ -91,7 +102,7 @@ static const HTStructuredClass html_actions = {
     html_put_entity
 };
 
-static void init_common(Page *p, const char *base)
+static void init_common(Page *p, const char *base, unsigned int skip_lines)
 {
     unsigned char i;
     P = p;
@@ -122,33 +133,53 @@ static void init_common(Page *p, const char *base)
     cur_has_mark = 0;
     cur_form = 0xFF;
     page_full = 0;
+    line_skip = skip_lines;
+    skipped_lines = 0;
+    last_blank = 1;
     for (i = 0; i < SCREEN_W; ++i) {
         cur_line[i] = ' ';
         cur_links[i] = 0;
     }
 }
 
-void html_begin(Page *p, const char *base)
+void html_begin(Page *p, const char *base, unsigned int skip_lines)
 {
-    init_common(p, base);
+    init_common(p, base, skip_lines);
     html_target.isa = &html_actions;
     parser = SGML_new(&HTML_dtd, &html_target, 0);
 }
 
-void html_begin_plain(Page *p, const char *base)
+void html_begin_plain(Page *p, const char *base, unsigned int skip_lines)
 {
-    init_common(p, base);
+    init_common(p, base, skip_lines);
     plain_mode = 1;
     pre_mode = 1;
 }
 
-static void commit_partial(unsigned char len)
+static unsigned char add_output_line(const char *line,
+                                     const unsigned char *marks,
+                                     unsigned char len)
 {
+    if (skipped_lines < line_skip) {
+        last_blank = (unsigned char)(len == 0);
+        ++skipped_lines;
+        return 1;
+    }
     if (P->line_count >= MAX_PAGE_LINES) {
         page_full = 1;
-        return;
+        return 0;
     }
-    page_add_line(P, cur_line, cur_has_mark ? cur_links : NULL, len);
+    if (!page_add_line(P, line, marks, len)) {
+        page_full = 1;
+        return 0;
+    }
+    last_blank = (unsigned char)(len == 0);
+    return 1;
+}
+
+static void commit_partial(unsigned char len)
+{
+    (void)add_output_line(cur_line, cur_has_mark ? cur_links : NULL, len);
 }
 
 static void wrap_full_line(void)
@@ -223,9 +254,8 @@ static void paragraph_break(void)
     pend_space = 0;
     if (page_full)
         return;
-    if (P->line_count > 0 &&
-        !page_line_is_blank(P, (unsigned char)(P->line_count - 1))) {
-        if (!page_add_line(P, cur_line, NULL, 0))
+    if (!last_blank) {
+        if (!add_output_line(cur_line, NULL, 0))
             page_full = 1;
     }
 }
@@ -479,7 +509,7 @@ static void start_link(const BOOL *attribute_present,
     char resolved[MAX_URL];
     unsigned char uidx, cidx;
 
-    if (cur_mark == 0 && attribute_present != NULL &&
+    if (is_collecting() && cur_mark == 0 && attribute_present != NULL &&
         attribute_present[HTML_A_HREF]) {
         decode_attr_value(attribute_value[HTML_A_HREF], href_buf, MAX_URL);
         if (href_buf[0] != 0 &&
@@ -541,11 +571,14 @@ static unsigned char input_type_is_text(const char *t)
 static void emit_submit_button(const char *label)
 {
     const char *p = label;
-    unsigned char cidx, saved, n, i;
+    unsigned char cidx = 0, saved = 0, n, i;
+    unsigned char collect = is_collecting();
 
-    cidx = page_add_control(P, CTRL_SUBMIT, cur_form);
-    if (cidx == 0xFF)
-        return;
+    if (collect) {
+        cidx = page_add_control(P, CTRL_SUBMIT, cur_form);
+        if (cidx == 0xFF)
+            return;
+    }
     while (*p == ' ')
         ++p;
     n = u_strlen(p);
@@ -557,25 +590,27 @@ static void emit_submit_button(const char *label)
     }
     if (n > 24)
         n = 24;
-    saved = cur_mark;
-    cur_mark = (unsigned char)(cidx + 1);
-    cur_has_mark = 1;
+    if (collect) {
+        saved = cur_mark;
+        cur_mark = (unsigned char)(cidx + 1);
+        cur_has_mark = 1;
+    }
     emit_text_char('[');
     for (i = 0; i < n; ++i)
         emit_text_char((unsigned char)p[i]);
     emit_text_char(']');
-    cur_mark = saved;
+    if (collect)
+        cur_mark = saved;
 }
 
 static void handle_input(const BOOL *attribute_present,
                          STRING2PTR attribute_value)
 {
     const char *type = "text";
+    const char *field_val;
     char name[FIELD_NAME_MAX + 1];
     char value[FIELD_VALUE_MAX + 1];
-    unsigned char fidx, cidx, saved, i, start_col;
-    unsigned char total;
-    PageField *f;
+    unsigned char fidx, cidx, saved = 0, i, start_col;
 
     if (cur_form == 0xFF || attribute_present == NULL)
         return;
@@ -602,16 +637,16 @@ static void handle_input(const BOOL *attribute_present,
                           sizeof(value));
 
     if (u_streq_ci(type, "hidden")) {
-        if (P->field_count < MAX_FIELDS)
+        if (is_collecting() && P->field_count < MAX_FIELDS)
             (void)page_add_field(P, FIELD_HIDDEN, cur_form, name, value, 0);
         return;
     }
     if (!input_type_is_text(type))
         return;
-    if (P->field_count >= MAX_FIELDS || P->control_count >= MAX_CONTROLS)
+    if (is_collecting() &&
+        (P->field_count >= MAX_FIELDS || P->control_count >= MAX_CONTROLS))
         return;
 
-    total = (unsigned char)(TEXT_BOX_WIDTH + 2);
     if (pend_space) {
         pend_space = 0;
         if (cur_len >= SCREEN_W)
@@ -622,30 +657,35 @@ static void handle_input(const BOOL *attribute_present,
             ++cur_len;
         }
     }
-    if (cur_len > (unsigned char)(SCREEN_W - total))
+    if (cur_len > (unsigned char)(SCREEN_W - (TEXT_BOX_WIDTH + 2)))
         flush_current_line();
-    if (page_full || P->line_count >= MAX_PAGE_LINES) {
-        page_full = 1;
-        return;
+    if (is_collecting()) {
+        if (page_full || P->line_count >= MAX_PAGE_LINES) {
+            page_full = 1;
+            return;
+        }
     }
-    start_col = cur_len;
-    fidx = page_add_field(P, FIELD_TEXT, cur_form, name, value,
-                          TEXT_BOX_WIDTH);
-    cidx = page_add_control(P, CTRL_TEXT, fidx);
-    if (fidx == 0xFF || cidx == 0xFF)
-        return;
-    page_set_field_pos(P, fidx, P->line_count, start_col);
-    f = &P->fields[fidx];
-
-    saved = cur_mark;
-    cur_mark = (unsigned char)(cidx + 1);
-    cur_has_mark = 1;
+    field_val = value;
+    if (is_collecting()) {
+        start_col = cur_len;
+        fidx = page_add_field(P, FIELD_TEXT, cur_form, name, value,
+                              TEXT_BOX_WIDTH);
+        cidx = page_add_control(P, CTRL_TEXT, fidx);
+        if (fidx == 0xFF || cidx == 0xFF)
+            return;
+        page_set_field_pos(P, fidx, P->line_count, start_col);
+        field_val = P->fields[fidx].value;
+        saved = cur_mark;
+        cur_mark = (unsigned char)(cidx + 1);
+        cur_has_mark = 1;
+    }
     emit_raw_char('[');
-    for (i = 0; i < f->width; ++i)
-        emit_raw_char((i < u_strlen(f->value)) ? (unsigned char)f->value[i]
-                                               : ' ');
+    for (i = 0; i < TEXT_BOX_WIDTH; ++i)
+        emit_raw_char((i < u_strlen(field_val)) ?
+                      (unsigned char)field_val[i] : ' ');
     emit_raw_char(']');
-    cur_mark = saved;
+    if (is_collecting())
+        cur_mark = saved;
     flush_current_line();
 }
 

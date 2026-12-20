@@ -18,6 +18,7 @@ static char current_url[MAX_URL];
 static char history[MAX_HISTORY][MAX_URL];
 static unsigned char hist_count = 0;
 static unsigned char hist_pos = 0;
+static unsigned int page_base = 0;
 
 static char g_work[MAX_URL];
 static char g_next[MAX_URL];
@@ -43,12 +44,6 @@ static int http_getc(void)
 static void show_msg(const char *s)
 {
     ui_set_msg(s);
-    ui_draw_msg_row();
-}
-
-static void show_loading(void)
-{
-    ui_set_msg("Loading...");
     ui_draw_msg_row();
 }
 
@@ -147,14 +142,15 @@ static unsigned char read_body(void)
 {
     char *rxbuf = g_urlbuf;
     unsigned int last;
-    unsigned char n, limit;
+    unsigned char n, hold = 0, i, limit;
     char *p;
+    unsigned char prog = 0;
     int c;
 
     g_carrier_lost = 0;
-    show_loading();
+    ui_draw_progress(0);
     for (;;) {
-        n = 0;
+        n = hold;
         last = jiffies();
         while ((unsigned int)(jiffies() - last) < 180 && n < 64) {
             c = http_getc();
@@ -163,7 +159,7 @@ static unsigned char read_body(void)
                 last = jiffies();
             }
         }
-        if (n == 0)
+        if (n == hold)
             break;
         rxbuf[n] = 0;
         p = find_no_carrier(rxbuf);
@@ -171,9 +167,21 @@ static unsigned char read_body(void)
             limit = (unsigned char)(p - rxbuf);
             html_feed_buf((const unsigned char *)rxbuf, limit);
             g_carrier_lost = 1;
+            hold = 0;
             break;
         }
-        html_feed_buf((const unsigned char *)rxbuf, n);
+        if (n <= 10) {
+            hold = n;
+            break;
+        }
+        html_feed_buf((const unsigned char *)rxbuf, (unsigned char)(n - 10));
+        for (i = 0; i < 10; ++i)
+            rxbuf[i] = rxbuf[n - 10 + i];
+        hold = 10;
+        ++prog;
+        if (prog > 24)
+            prog = 0;
+        ui_draw_progress(prog);
         /* Even when the page has reached MAX_PAGE_LINES, keep draining the
            response so NO CARRIER is consumed and the modem returns cleanly
            to command mode before the next dial.  html_feed() ignores any
@@ -181,12 +189,14 @@ static unsigned char read_body(void)
         if (n < 64)
             break;             /* idle gap after a short chunk */
     }
+    if (hold != 0)
+        html_feed_buf((const unsigned char *)rxbuf, hold);
     html_end();
     return 1;
 }
 
 /* Returns 1 on success; final URL left in g_work. */
-static unsigned char fetch_page(const char *start)
+static unsigned char fetch_page(const char *start, unsigned int skip_lines)
 {
     unsigned char depth;
     unsigned int status;
@@ -317,9 +327,9 @@ static unsigned char fetch_page(const char *start)
         }
 
         if (is_plain)
-            html_begin_plain(&page, g_work);
+            html_begin_plain(&page, g_work, skip_lines);
         else
-            html_begin(&page, g_work);
+            html_begin(&page, g_work, skip_lines);
 
         if (!read_body()) {
             if (g_dialed && !g_carrier_lost) {
@@ -353,12 +363,12 @@ static void history_push(const char *url)
     hist_pos = (unsigned char)(hist_count - 1);
 }
 
-static unsigned char do_fetch(const char *url)
+static unsigned char do_fetch(const char *url, unsigned int skip_lines)
 {
-    char num[6];
-    if (!fetch_page(url))
+    if (!fetch_page(url, skip_lines))
         return 0;
     u_strcpy(current_url, g_work, sizeof(current_url));
+    page_base = skip_lines;
     ui_scroll = 0;
     ui_selected = (page.control_count > 0) ? 0 : -1;
 
@@ -367,20 +377,18 @@ static unsigned char do_fetch(const char *url)
         u_strcat(ui_header, html_title, sizeof(ui_header));
     else
         u_strcat(ui_header, current_url, sizeof(ui_header));
-    if (html_truncated) {
-        u_strcpy(ui_msg, "Page truncated at ", sizeof(ui_msg));
-        u_itoa(MAX_PAGE_LINES, num);
-        u_strcat(ui_msg, num, sizeof(ui_msg));
-        u_strcat(ui_msg, " lines", sizeof(ui_msg));
-    } else {
+    if (html_truncated)
+        ui_set_msg("Page truncated; N for more");
+    else if (skip_lines > 0)
+        ui_set_msg("End of page");
+    else
         ui_set_msg("");
-    }
     return 1;
 }
 
 static void navigate_new(const char *url)
 {
-    if (do_fetch(url))
+    if (do_fetch(url, 0))
         history_push(current_url);
 }
 
@@ -482,12 +490,13 @@ too_long:
 
 static void show_scroll_status(void)
 {
-    unsigned int a, b;
+    unsigned int a, b, total;
     char num[6];
-    a = (unsigned int)ui_scroll + 1;
-    b = (unsigned int)ui_scroll + CONTENT_ROWS;
-    if (b > page.line_count)
-        b = page.line_count;
+    a = page_base + (unsigned int)ui_scroll + 1;
+    b = page_base + (unsigned int)ui_scroll + CONTENT_ROWS;
+    total = page_base + (unsigned int)page.line_count;
+    if (b > total)
+        b = total;
     ui_msg[0] = 0;
     u_strcpy(ui_msg, "Lines ", sizeof(ui_msg));
     u_itoa(a, num);
@@ -496,8 +505,10 @@ static void show_scroll_status(void)
     u_itoa(b, num);
     u_strcat(ui_msg, num, sizeof(ui_msg));
     u_strcat(ui_msg, " of ", sizeof(ui_msg));
-    u_itoa(page.line_count, num);
+    u_itoa(total, num);
     u_strcat(ui_msg, num, sizeof(ui_msg));
+    if (html_truncated)
+        u_strcat(ui_msg, "+ N:more", sizeof(ui_msg));
     ui_draw_msg_row();
 }
 
@@ -513,7 +524,7 @@ static void welcome_load(void)
         "<ul>"
         "<li><a href=\"http://theoldnet.com/\">The Old Net</a> - retro web proxy</li>"
         "</ul>";
-    html_begin(&page, "");
+    html_begin(&page, "", 0);
     html_feed_str(welcome);
     html_end();
     ui_selected = -1;
@@ -638,7 +649,7 @@ void main(void)
         } else if (cmd == 'b') {
             if (hist_pos > 0) {
                 u_strcpy(g_urlbuf, history[hist_pos - 1], sizeof(g_urlbuf));
-                if (do_fetch(g_urlbuf))
+                if (do_fetch(g_urlbuf, 0))
                     --hist_pos;
                 ui_draw();
             } else {
@@ -647,11 +658,18 @@ void main(void)
         } else if (cmd == 'r') {
             if (current_url[0] != 0) {
                 u_strcpy(g_urlbuf, current_url, sizeof(g_urlbuf));
-                if (do_fetch(g_urlbuf))
+                if (do_fetch(g_urlbuf, page_base))
                     u_strcpy(history[hist_pos], current_url, MAX_URL);
                 ui_draw();
             } else {
                 show_msg("No page loaded yet");
+            }
+        } else if (cmd == 'n') {
+            if (html_truncated && current_url[0] != 0) {
+                (void)do_fetch(current_url, page_base + MAX_PAGE_LINES);
+                ui_draw();
+            } else {
+                show_msg("No more lines");
             }
         } else if (cmd == 'k') {
             scroll_by(-1);

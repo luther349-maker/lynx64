@@ -132,6 +132,19 @@ void ui_draw_msg_row(void)
     draw_text(ROW_MSG, 0, ui_msg, SCREEN_W, C_YELLOW, 0);
 }
 
+void ui_draw_progress(unsigned char n)
+{
+    unsigned char i;
+
+    clear_row(ROW_MSG, C_YELLOW);
+    draw_text(ROW_MSG, 0, "Loading [", 9, C_YELLOW, 0);
+    for (i = 0; i < 24; ++i)
+        put_ascii(ROW_MSG, (unsigned char)(9 + i),
+                  (i < n) ? '#' : '.',
+                  (i < n) ? C_LIGHT_GREEN : C_YELLOW, 0);
+    put_ascii(ROW_MSG, 33, ']', C_YELLOW, 0);
+}
+
 static void ui_draw_key_row(void)
 {
     clear_row(ROW_KEYS, C_LIGHT_GREEN);

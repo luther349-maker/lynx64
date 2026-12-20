@@ -182,6 +182,26 @@ Form and control support stored in `src/page.c`:
   fields), appends `?`/`&` correctly to an existing query string, rejects
   `POST`, and reuses the normal navigation/history path.
 
+### Page continuation and loading progress
+
+The fixed `Page` buffer still holds at most `MAX_PAGE_LINES` (128) rendered
+lines, but continuation uses the existing fetch path without adding a
+second page buffer:
+
+- `N` re-fetches the current URL with a `skip_lines` count passed to
+  `html_begin()`/`html_begin_plain()`.
+- The streaming renderer counts every line it would emit, discards lines
+  below the skip count (tracking blank-line state for paragraph layout),
+  and then collects the next 128 lines into the normal `Page`.
+- Controls, links, form fields and URLs are collected only for the
+  displayed continuation page; status messages and scroll indicators add
+  the page's starting line offset. `R` reloads at the same continuation
+  offset, and `B` returns to the previous history URL from its first page.
+- During body download, `read_body()` updates a compact 24-cell
+  `Loading [####....]` bar on the message row and holds a short tail
+  between receive chunks so a `NO CARRIER` result split across chunks is
+  detected instead of rendered as page text.
+
 ### Optimizations
 
 Rendering work was reduced without changing the page model or behavior:
@@ -190,8 +210,9 @@ Rendering work was reduced without changing the page model or behavior:
   bytes, avoiding per-character callback overhead and redundant wrap
   checks while preserving space collapsing and heading case mapping.
 - `page_add_line()` copies rows through direct row pointers instead of
-  repeated 2D indexing/row multiplication; `page_line_is_blank()` and the
-  screen draw loop use row pointers as well.
+  repeated 2D indexing/row multiplication; the screen draw loop also uses
+  row pointers, and streaming paragraph breaks track blank lines in a
+  one-byte renderer flag instead of rescanning the previous page row.
 - `ui_scroll_content()` calls `screen_scroll_up()`/`screen_scroll_down()`
   in `src/scroll.s`, small 6502 routines that copy the 20x40 content rows
   of screen RAM and color RAM directly with absolute indexed addressing
@@ -265,15 +286,15 @@ Current default build map from `build/lynx64.map` /
 | --- | --- | ---: |
 | `EXEHDR` | `$0801-$080C` | 12 |
 | `STARTUP` | `$080D-$083F` | 51 |
-| `CODE` | `$0840-$8DAB` | 34,156 |
-| `RODATA` | `$8DAC-$9BC1` | 3,606 |
-| `DATA` | `$9BC2-$9BF5` | 52 |
-| `INIT` | `$9BF6-$9C11` | 28 |
-| `BSS` | `$9C12-$C9D0` | 11,711 |
-| **Load image** | `$0801-$C9D0` | **49,616** |
+| `CODE` | `$0840-$8F94` | 34,645 |
+| `RODATA` | `$8F95-$9DCD` | 3,641 |
+| `DATA` | `$9DCE-$9E03` | 54 |
+| `INIT` | `$9E04-$9E1F` | 28 |
+| `BSS` | `$9E20-$CBE3` | 11,716 |
+| **Load image** | `$0801-$CBE3` | **50,147** |
 
-The `.prg` file is 37,945 bytes (BSS is zero-initialized at run time).
-BSS ends at `$C9D0`, leaving 559 bytes before the reserved stack at
+The `.prg` file is 38,471 bytes (BSS is zero-initialized at run time).
+BSS ends at `$CBE3`, leaving 29 bytes before the reserved stack at
 `$CC00`. The 40x25 screen (`$0400`) and I/O area (`$D000-$DFFF`) are not
 used for program data. Compiler stack and temporaries live in the 1 KB
 `$CC00-$CFFF` stack region.
@@ -374,10 +395,14 @@ of the `Page` BSS.
 - The 6502 target uses 16-bit `int` and fixed static buffers; attribute,
   tag and entity strings longer than the configured limits are truncated
   or ignored rather than dynamically allocated.
-- Stack headroom is tight (559 bytes between BSS end and the reserved
-  stack region in the default build); future code or table additions
-  should watch `build/lynx64-auto.map` with `od65` and the linker map and
-  reclaim memory if needed.
+- Stack headroom is very tight (29 bytes between BSS end and the
+  reserved stack region in the default build); future code or table
+  additions should watch `build/lynx64-auto.map` with `od65` and the
+  linker map and reclaim memory if needed.
+- Continuation re-parses from the document start on every `N`, so links
+  or forms that begin before a page boundary and continue onto the next
+  page are subject to renderer boundary handling; hidden form fields are
+  stored only for the displayed continuation page.
 - The packed URL arena means long URLs consume the shared 1,664-byte arena
   faster than short ones; a page with many long URLs can reach the arena
   limit before the 32-URL cap.

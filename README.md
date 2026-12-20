@@ -99,10 +99,14 @@ port notes, memory map, optimizations and unsupported features.
     cookie headers do not overflow the C64 header buffer. The URL buffer
     is reused as the body receive buffer.
   - Body reading is close-delimited in 64-byte chunks into the streaming
-    parser, with a fast `NO CARRIER` scan. Pages longer than 128 rendered
-    lines stop rendering and keep draining the response until
-    `NO CARRIER`, so the modem returns to command mode cleanly before the
-    next dial.
+    parser, with a fast `NO CARRIER` scan that also handles the result
+    code split across chunks. While the body is loading, the message row
+    shows a `Loading [####....]` progress bar.
+  - Pages longer than 128 rendered lines stop rendering and keep draining
+    the response until `NO CARRIER`, so the modem returns to command mode
+    cleanly before the next dial. Pressing `N` re-fetches the current URL
+    and renders the next 128-line continuation page, with status and
+    scroll line numbers continuing across pages.
 - Keyboard controls (browser):
   - `RETURN` opens the selected link, edits and submits the selected text
     box, or submits the selected submit button.
@@ -111,8 +115,9 @@ port notes, memory map, optimizations and unsupported features.
     `RUN/STOP` cancel; `RETURN` saves and submits the form. The URL prompt
     supports `RETURN` go, `DEL` erase and `RUN/STOP` clear line.
   - `B` back, `R` reload, `G` URL prompt (prefilled with the current URL,
-    or `http://frogfind.com/` on the built-in home page), `J`/`K` or
-    cursor up/down scroll, `Q` quit to BASIC.
+    or `http://frogfind.com/` on the built-in home page), `N` next
+    continuation page, `J`/`K` or cursor up/down scroll, `Q` quit to
+    BASIC.
 - Built-in home page shown by the interactive build with a
   FrogFind-powered search box (`http://frogfind.com/`, input `q`) and a
   link to The Old Net (`http://theoldnet.com/`).
@@ -171,8 +176,8 @@ TAP); the loader switches to turbo speed after the short KERNAL bootstrap.
 
 All browser and parser sources are compiled with size-oriented cc65 `-O`
 flags and linked with a 1 KB stack (`__STACKSIZE__=1024`). The default
-autostart image is 37,945 bytes as a `.prg` and occupies `$0801-$C9D0`
-including BSS (49,616 bytes in RAM), leaving 559 bytes before the reserved
+autostart image is 38,471 bytes as a `.prg` and occupies `$0801-$CBE3`
+including BSS (50,147 bytes in RAM), leaving 29 bytes before the reserved
 stack at `$CC00`. See `build/lynx64-auto.map` for the current layout; keep
 watching this headroom when adding code or tables.
 
@@ -199,6 +204,7 @@ unsupported.
 | `SPACE` | Select next link, text box or submit button (wraps) |
 | `B` | Go back in history |
 | `R` | Reload current page |
+| `N` | Fetch the next 128-line continuation of a truncated page |
 | `G` | Enter URL prompt (prefilled with current URL, or FrogFind on home) |
 | `RUN/STOP` | In URL prompt: clear input line; in text editor: cancel edits |
 | `DEL` / backspace | In URL prompt or text editor: erase last character |
@@ -267,7 +273,8 @@ unsupported.
 - No cookies, authentication, JavaScript, CSS, frames, `base href`, image
   decoding or POST submission.
 - Fixed limits: 128 rendered lines per page (truncated with a status
-  message), 32 URLs/controls, 8 form fields, 4 forms, 8 history entries,
+  message; `N` re-fetches and continues with the next 128 lines), 32
+  URLs/controls, 8 form fields, 4 forms, 8 history entries,
   40-column title/header, `MAX_URL` 96 bytes, 1,664-byte packed URL arena
   (32 offsets), 4 link-mark runs per rendered line, form field name 12
   bytes and value 40 bytes, parser tag/attribute/entity buffers 95 bytes,
