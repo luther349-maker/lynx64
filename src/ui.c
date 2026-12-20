@@ -149,7 +149,7 @@ void ui_draw_progress(unsigned char n)
 static void ui_draw_key_row(void)
 {
     clear_row(ROW_KEYS, C_LIGHT_GREEN);
-    draw_text(ROW_KEYS, 0, "RET:go/edit SPC:next B:back G:url Q:quit",
+    draw_text(ROW_KEYS, 0, "RET:open SPC:next P:prev H:home Q:quit",
               SCREEN_W, C_LIGHT_GREEN, 0);
 }
 

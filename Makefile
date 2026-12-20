@@ -18,7 +18,7 @@ MODEM_BAUD ?= 4800
 CFLAGS    := -t $(TARGET) -O -I src -I src/lynx_compat \
              -DMODEM_BAUD=$(MODEM_BAUD)
 PARSER_CFLAGS := -t $(TARGET) -O -I src -I src/lynx_compat
-LDFLAGS   := -t $(TARGET) -Wl '-D__STACKSIZE__=1024'
+LDFLAGS   := -t $(TARGET) -Wl '-D__STACKSIZE__=768'
 PARSER_SOURCES := src/lynx/HTMLDTD.c src/lynx/SGML.c
 PARSER_OBJS := build/lynx/HTMLDTD.o build/lynx/SGML.o
 BROWSER_C := $(filter-out $(PARSER_SOURCES),$(wildcard src/*.c))

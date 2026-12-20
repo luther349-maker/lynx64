@@ -518,9 +518,15 @@ static void welcome_load(void)
         "<title>Lynx64 Home</title>"
         "<h1>Lynx64 Home</h1>"
         "<form action=\"http://frogfind.com/\" method=\"get\">"
-        "<p>Search web: <input type=\"text\" name=\"q\">"
-        "<input type=\"submit\" value=\"Search FrogFind\"></p>"
+        "<p>Search web: <input type=\"text\" name=\"q\"></p>"
         "</form>"
+        "<p><b>Keys:</b></p>"
+        "<ul>"
+        "<li>RET open / SPC next / P prev</li>"
+        "<li>B back / H home / R reload</li>"
+        "<li>N more / G URL / Q quit</li>"
+        "<li>J down / K up / cursors</li>"
+        "</ul>"
         "<ul>"
         "<li><a href=\"http://theoldnet.com/\">The Old Net</a> - retro web proxy</li>"
         "</ul>";
@@ -531,6 +537,14 @@ static void welcome_load(void)
     ui_scroll = 0;
     ui_set_header("LYNX64  text web browser for C64");
     ui_set_msg("SPACE:select  RET:open/edit  G:url");
+}
+
+static void goto_home(void)
+{
+    welcome_load();
+    current_url[0] = 0;
+    page_base = 0;
+    ui_draw();
 }
 
 static void scroll_by(int delta)
@@ -647,6 +661,21 @@ void main(void)
             modem_stop();
             *(volatile unsigned char *)0x0291 = 0x00;  /* re-enable SHIFT+C= */
             break;
+        } else if (cmd == 'p') {               /* previous control */
+            if (page.control_count == 0) {
+                show_msg("No links or forms on this page");
+            } else {
+                int prev = (ui_selected < 0) ? (int)page.control_count - 1
+                                             : ui_selected - 1;
+                if (prev < 0)
+                    prev = (int)page.control_count - 1;
+                ui_set_selected(prev);
+                ui_set_msg("");
+                ui_draw_link_row();
+                ui_draw_msg_row();
+            }
+        } else if (cmd == 'h') {               /* built-in home page */
+            goto_home();
         } else if (cmd == 'b') {
             if (hist_pos > 0) {
                 u_strcpy(g_urlbuf, history[hist_pos - 1], sizeof(g_urlbuf));

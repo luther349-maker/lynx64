@@ -110,17 +110,19 @@ port notes, memory map, optimizations and unsupported features.
 - Keyboard controls (browser):
   - `RETURN` opens the selected link, edits and submits the selected text
     box, or submits the selected submit button.
-  - `SPACE` cycles through links, text boxes and submit buttons (wraps).
+  - `SPACE` cycles forward and `P` cycles backward through links, text
+    boxes and submit buttons (both wrap).
   - Text boxes open a message-row editor with `DEL`/backspace and
     `RUN/STOP` cancel; `RETURN` saves and submits the form. The URL prompt
     supports `RETURN` go, `DEL` erase and `RUN/STOP` clear line.
-  - `B` back, `R` reload, `G` URL prompt (prefilled with the current URL,
-    or `http://frogfind.com/` on the built-in home page), `N` next
-    continuation page, `J`/`K` or cursor up/down scroll, `Q` quit to
-    BASIC.
+  - `B` back, `H` home, `R` reload, `G` URL prompt (prefilled with the
+    current URL, or `http://frogfind.com/` on the built-in home page),
+    `N` next continuation page, `J`/`K` or cursor up/down scroll, `Q`
+    quit to BASIC.
 - Built-in home page shown by the interactive build with a
-  FrogFind-powered search box (`http://frogfind.com/`, input `q`) and a
-  link to The Old Net (`http://theoldnet.com/`).
+  FrogFind-powered search box (`http://frogfind.com/`, input `q`), a
+  keymap for the browser controls, and a link to The Old Net
+  (`http://theoldnet.com/`).
 
 ## Requirements
 
@@ -194,17 +196,16 @@ boot file), which `make transwarp` builds with the local C compiler and
 runs. The disk is verified in VICE with `-drive8truedrive`.
 
 All browser and parser sources are compiled with size-oriented cc65 `-O`
-flags and linked with a 1 KB stack (`__STACKSIZE__=1024`). The default
-autostart image is 38,471 bytes as a `.prg` and occupies `$0801-$CBE3`
-including BSS (50,147 bytes in RAM), leaving 29 bytes before the reserved
-stack at `$CC00`. See `build/lynx64-auto.map` for the current layout; keep
-watching this headroom when adding code or tables.
+flags and linked with a 768-byte stack (`__STACKSIZE__=768`); the browser
+and parser are iterative, so the CPU stack use stays small. See
+`build/lynx64-auto.map` for the current layout; keep watching the BSS
+headroom before the reserved stack when adding code or tables.
 
 ## Live search with FrogFind
 
-Direct `http://duckduckgo.com/...` redirects to HTTPS, which the C64
-build cannot follow (`HTTPS needs TLS; not supported on C64`). Use
-FrogFind, an HTTP search front-end powered by DuckDuckGo that returns
+HTTPS/TLS is not supported on the C64 build (sites like `duckduckgo.com`
+redirect plain-HTTP requests to HTTPS). Use **FrogFind**
+(`http://frogfind.com/`), an HTTP search front-end that returns
 retro-friendly result and article pages:
 
 ```sh
@@ -212,8 +213,7 @@ make autostart START_URL='http://frogfind.com/?q=commodore+64'
 ```
 
 Or use the search box on the built-in home page, or at the interactive `G`
-prompt enter `http://frogfind.com/?q=commodore+64`. HTTPS/TLS remains
-unsupported.
+prompt enter `http://frogfind.com/?q=commodore+64`.
 
 ## Controls
 
@@ -221,7 +221,9 @@ unsupported.
 | --- | --- |
 | `RETURN` | Open selected link, edit/submit selected text box, or submit selected button |
 | `SPACE` | Select next link, text box or submit button (wraps) |
+| `P` | Select previous link, text box or submit button (wraps) |
 | `B` | Go back in history |
+| `H` | Return to the built-in home page |
 | `R` | Reload current page |
 | `N` | Fetch the next 128-line continuation of a truncated page |
 | `G` | Enter URL prompt (prefilled with current URL, or FrogFind on home) |
@@ -286,9 +288,9 @@ unsupported.
   numeric entities are emitted literally; raw characters without a
   PETSCII printable mapping are dropped.
 - HTTP only. HTTPS/TLS is rejected with a clear message; there is no TLS
-  support on the C64 build. In particular, `duckduckgo.com` redirects
-  plain-HTTP requests to HTTPS; use FrogFind (`http://frogfind.com/`) for
-  live searching, or a host-side HTTPS gateway.
+  support on the C64 build. Sites like `duckduckgo.com` redirect plain-HTTP
+  requests to HTTPS; use FrogFind (`http://frogfind.com/`) for live
+  searching, or a host-side HTTPS gateway.
 - `Transfer-Encoding: chunked` is rejected (`Chunked transfer not
   supported`). Bodies are read until `NO CARRIER` / idle gap / page fill,
   even when `Content-Length` is present.
