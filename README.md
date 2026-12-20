@@ -128,7 +128,9 @@ port notes, memory map, optimizations and unsupported features.
   `third_party/cc65`; the build uses `third_party/cc65/bin/cl65`.
 - Python 3 for the start-URL generator (`tools/mkstarturl.py`) and
   cassette packager (`tools/prg2tap.py`).
-- `c1541` from VICE to build the D64 image (`make dist`).
+- `c1541` from VICE to build the plain D64 image (`make dist`).
+- A C compiler for the vendored `cc1541` tool (any `cc`, used by
+  `make transwarp`).
 - On real hardware: a C64 with a WiModem-compatible Hayes modem on the
   user port wired for UP9600 (300-4800 baud selected manually).
 - VICE (`x64sc`) is optional for emulator use (connect `rs232net` to a
@@ -142,6 +144,7 @@ make autostart       # build/lynx64-auto.prg (opens START_URL)
 make autostart START_URL=http://example.com/
 make MODEM_BAUD=1200 autostart   # change compiled default baud
 make dist            # build/lynx64.d64 (stock KERNAL) + build/lynx64.tap
+make transwarp       # build/lynx64-tw.d64 (Transwarp fastloader disk)
 make clean
 ```
 
@@ -173,6 +176,22 @@ VIC-II badline stalls cannot corrupt pulse timing, verifies the XOR
 checksum, then restores the display and ROM configuration and jumps to
 `$080D`. Load it from BASIC with `LOAD` / `RUN` (or let VICE autostart the
 TAP); the loader switches to turbo speed after the short KERNAL bootstrap.
+
+`make transwarp` builds a third packaged artifact:
+
+- `build/lynx64-tw.d64` — Transwarp fastloader disk by Krill/Plush
+  (~50x stock speed, ~19 KB/s on a 1541), containing `LYNX64` and
+  `LYNX64-AUTO` encoded in Transwarp format plus the `transwarp v0.86`
+  boot PRG. Load it from BASIC with `LOAD"LYNX64",8,1` (or
+  `LOAD"LYNX64-AUTO",8,1`); the boot PRG auto-starts and the loader runs
+  the Transwarp-encoded files. This image uses the Transwarp GCR-derived
+  format (223-byte blocks), so it needs a 1541 (or accurate drive
+  emulation with true drive on) and must not be `VALIDATE`d.
+
+The Transwarp image is created with the MIT-licensed `cc1541` tool
+vendored in `third_party/cc1541` (source + bundled `transwarp-v086.prg`
+boot file), which `make transwarp` builds with the local C compiler and
+runs. The disk is verified in VICE with `-drive8truedrive`.
 
 All browser and parser sources are compiled with size-oriented cc65 `-O`
 flags and linked with a 1 KB stack (`__STACKSIZE__=1024`). The default
@@ -220,6 +239,9 @@ unsupported.
   contains `LYNX64` and `LYNX64-AUTO` as plain PRGs for the stock KERNAL;
   load either one with `LOAD"LYNX64",8,1` followed by `RUN` (or
   `LOAD"LYNX64-AUTO",8,1` for the autostart build).
+- On a real 1541, write `build/lynx64-tw.d64` for fast loading instead:
+  `LOAD"LYNX64",8,1` auto-starts the Transwarp loader (see above). Do not
+  run `VALIDATE` on Transwarp disks.
 - For cassette use, write `build/lynx64.tap` to tape (or attach the TAP in
   VICE), then `LOAD` and `RUN`. The bootstrap loads at normal KERNAL speed
   and the built-in Turbo Tape loader reads the browser automatically. The
@@ -311,5 +333,6 @@ unsupported.
 | `tools/mkd64.py` | Builds the plain D64 image with `c1541` |
 | `tools/taploader.s`, `tools/taploader.cfg` | 178-byte Turbo Tape loader assembled for `$0200` |
 | `tools/prg2tap.py` | Builds the fast-loader `.tap` from the loader and PRG |
+| `third_party/cc1541` | Vendored cc1541 (MIT) + `transwarp-v086.prg` boot file for the Transwarp disk |
 | `docs/port-plan.md` | Parser port notes, memory map, optimization notes and limitations |
 | `third_party/lynx` | Vendored Lynx source tree used as parser reference |

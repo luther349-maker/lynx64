@@ -4,6 +4,7 @@
 #   make            -> build/lynx64.prg (interactive build)
 #   make autostart  -> build/lynx64-auto.prg (opens START_URL at boot)
 #   make dist       -> build/lynx64.d64 (stock KERNAL) and build/lynx64.tap
+#   make transwarp  -> build/lynx64-tw.d64 (Krill/Plush Transwarp fastloader)
 #   make clean
 #
 # MODEM_BAUD selects the compiled default baud rate (300/1200/2400/4800).
@@ -91,6 +92,25 @@ build/taploader.bin: tools/taploader.s tools/taploader.cfg | build
 build/lynx64.tap: build/lynx64.prg build/taploader.bin tools/prg2tap.py | build
 	$(PYTHON) tools/prg2tap.py --loader build/taploader.bin $@ \
 		LYNX64=build/lynx64.prg
+
+# Transwarp fastloader disk (Krill/Plush). cc1541 (MIT) writes the
+# Transwarp-encoded files; the matching boot PRG is written last.
+CC1541       := third_party/cc1541
+CC1541_BIN   := build/cc1541
+TW_BOOT      := $(CC1541)/transwarp-v086.prg
+
+transwarp: build/lynx64-tw.d64
+
+build/cc1541: $(CC1541)/cc1541.c | build
+	$(CC) -std=c99 -O2 -o $@ $<
+
+build/lynx64-tw.d64: build/lynx64.prg build/lynx64-auto.prg \
+                     build/cc1541 | build
+	$(CC1541_BIN) -n "LYNX64" -i "2A" \
+		-f LYNX64 -W build/lynx64.prg \
+		-f LYNX64-AUTO -W build/lynx64-auto.prg \
+		-f "transwarp v0.86" -w "$(TW_BOOT)" \
+		$@
 
 clean:
 	rm -rf build
