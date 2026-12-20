@@ -1,0 +1,386 @@
+# Lynx Parser Port, Forms, Optimizations and Memory Map
+
+This document records the investigation into porting real Lynx parser code
+to the Commodore 64, the trimmed implementation now linked into Lynx64,
+the GET-form support built on top of it, the rendering fast paths, the
+measured memory footprint, and the Lynx features intentionally left out of
+the C64 build.
+
+## Source snapshot
+
+The vendored tree in `third_party/lynx` is the Lynx development tree
+(README identifies Lynx 2.9.3, May 2026). The parser-related sources are:
+
+| File | Lines | Role |
+| --- | ---: | --- |
+| `WWW/Library/Implementation/HTMLDTD.c` | 335 | HTML DTD tables (`tags_table0`/`tags_table1`, entity table) |
+| `WWW/Library/Implementation/SGML.c` | 5,168 | SGML tokenizer/parser and DTD-driven tree/stack handling |
+| `src/HTML.c` | 8,101 | Lynx HTML stream handler (converts SGML events to GridText) |
+| `src/GridText.c` | large | Screen/line layout, links, forms, attributes |
+| `src/LYCurses.c`, `src/LYCurses.h` | large | Curses UI layer and many shared declarations |
+
+`SGML.c` itself is tied to the wider Lynx build: `HTUtils.h`, `HTAccess.h`,
+`HTChunk.h`, `UCAux.h`, `LYCharSets.h`, `LYGlobalDefs.h`, `LYStrings.h`,
+`LYUtils.h`, and `LYStructs.h`/`LYCurses.h`. Several of those headers pull
+in POSIX sockets, stdio, time, and curses types even when the parser only
+needs a small subset.
+
+## Investigation results
+
+### `HTMLDTD.c` spike
+
+With a minimal stub include directory, the unmodified `HTMLDTD.c`
+compiled for `c64` at `-Oirs`, but `od65` measured:
+
+| Segment | Size (bytes) |
+| --- | ---: |
+| CODE | 1,033 |
+| RODATA | 12,281 |
+| BSS | 3,225 |
+| DATA | 249 |
+| **Total footprint** | **16,788** |
+
+Most of that was generated old/new DTD tables, including 32-bit tag-class
+masks, attributes/events, and Unicode/chartrans data, emitted before any
+of `SGML.c` was added.
+
+### `SGML.c` spike
+
+Compiling unmodified `SGML.c` initially produced 40 errors from missing
+Lynx configuration, curses leakage through shared headers, `malloc`/
+`calloc`/`free` declarations, and missing character constants. Resolving
+the compatibility surface exposed larger problems for a stock C64:
+
+- unmodified `SGML.c` compiled with cc65 `-Oirs` measured ~45.4 KB of CODE
+  (about 45,369 bytes) and ~32.6 KB of CODE at `-O`;
+- most of that is CJK/EUC/SJIS conversion, Unicode/chartrans handling,
+  pretty-source/trace output, `SELECT`/`OBJECT` alternate paths, dynamic
+  `HTChunk`/heap use, marked-section includes and recovery buffers;
+- the complete Phase A image had only ~7.5 KB free before the reserved
+  stack, and its own renderer still needed to remain.
+
+A literal "compile all of Lynx unchanged" approach therefore does not fit
+in a stock 64 KB C64 alongside the VIC-II screen at `$0400`, I/O at
+`$D000`, and the reserved stack.
+
+## Trimmed implementation
+
+### `src/lynx/SGML.c`
+
+Derived from Lynx's `WWW/Library/Implementation/SGML.c`, preserving the
+real state-machine/DTD parser structure in a compact C64 form:
+
+- DTD-driven `SGMLFindTag()` binary search over a sorted tag table, with
+  inlined PETSCII case folding in `case_comp()`;
+- `HTStream` parser stream with `SGML_new()`, character/string/write
+  entry points and free/abort cleanup;
+- `HTStructured` target callbacks (`put_character`, `put_string`,
+  `put_block`, `start_element`, `end_element`, `put_entity`);
+- states for text, start tags, end tags, tag gaps, attribute names and
+  values, single/double-quoted values, named entities, decimal/hex
+  numeric entities, comments, doctype/internal subsets, processing
+  instructions, junk tags and literal elements;
+- element stack with Lynx-style validity/auto-close checks for omitted
+  end tags (`p`, `li`, `td`, `th`, `tr`, heading/list/table/block
+  recovery), unmatched/misnested end-tag recovery, whitespace-tolerant
+  literal close-tag matching, and end-of-input stack unwinding;
+- literal handling for `script`/`style`/`xmp`/`listing`, plus EOF
+  flushing of unterminated literal, tag/end-tag and entity buffers;
+- fixed static storage only: a 12-entry element stack plus one overflow
+  slot when full, 95-byte tag/attribute/entity buffer, three retained
+  attribute values, and no heap allocation.
+
+Fast paths accelerate ordinary markup without changing parser behavior:
+
+- `SGML_write()` scans contiguous printable text into `put_block()`
+  calls and only drops into the character state machine for markup,
+  entities and controls;
+- `fast_tag()` handles attribute-free start/end tags directly, including
+  top-of-stack matching for end tags and a one-entry tag-name lookup
+  cache;
+- `fast_attrs()` parses ordinary whitespace-separated attributes with
+  quoted or unquoted values directly into the same attribute slots;
+- any unusual syntax, literal context or tag split across input chunks
+  returns to the full state machine from the original input position.
+
+Removed from the C64 parser copy:
+
+- CJK/Japanese/Chinese/Korean EUC/SJIS/JIS/GBK/Big5/UTF-8 conversion and
+  `S_in_kanji` paths;
+- Unicode/chartrans tables, character-set translation, CP1252 handling
+  and Unicode replacement logic;
+- `USE_PRETTYSRC`, trace/debug logging and associated strings;
+- `SELECT`/`OBJECT` alternate parsing, form-only state and marked
+  sections/includes;
+- cookie/CSI recovery hacks and dynamic `HTChunk`/heap-backed parser
+  state;
+- recover buffers and alternative DTD generations.
+
+The C64 copy keeps the parser behavior needed by the browser rather than
+Lynx's curses/GridText front end.
+
+### `src/lynx/HTMLDTD.c`
+
+Generated/trimmed from Lynx's `HTMLDTD.c` and DTD tables into one sorted
+table of 93 HTML elements plus the compact content-model classes/flags
+used by the parser. Attribute data is limited to the browser's needs:
+
+- `a`: `href`
+- `form`: `action`, `method`
+- `input`: `name`, `type`, `value`
+
+All other attributes are parsed but ignored. `img` is recognized as an
+empty element with no image attributes retained. Entity helpers
+`HTMLEntityText()` and `HTMLEntityNumeric()` replace the full Lynx
+entity/Unicode tables with 26 common named entities and numeric ASCII
+plus selected Latin-1/punctuation approximations.
+
+### `src/lynx_compat/`
+
+Minimal cc65-compatible headers (`HTUtils.h`, `HTStream.h`, `HTChunk.h`,
+`SGML.h`, `HTMLDTD.h`, `hdr_HTMLDTD.h`) provide the types, callback
+structures and fixed-buffer chunks needed by the trimmed parser. They
+avoid pulling in Lynx's curses, network, file-cache and Unicode headers.
+
+### `src/html.c` and GET forms
+
+The 40-column renderer implements the `HTStructured` target interface
+directly:
+
+- parser `start_element`/`end_element` callbacks map element numbers to
+  title, heading, paragraph, list, pre, table, block, link, form-control
+  and page-break formatting;
+- parser text/entity callbacks feed the existing PETSCII wrapping,
+  indentation, `pend_space`, and page-full logic;
+- `a href` values are decoded for named entities and decimal/hex numeric
+  references and resolved through the existing URL/history layer;
+- a new `a` start tag auto-closes an open anchor (misnested/nested link
+  recovery), and the renderer tracks anchor nesting defensively;
+- `script`/`style` literal text is suppressed by the target and
+  `select`/`option` text is suppressed while inside a select;
+- `<img>` is accepted as an empty element and ignored (no alt text and
+  no image decoding).
+
+Form and control support stored in `src/page.c`:
+
+- `<form action method>` creates a form action URL (resolved against the
+  page URL) and a form index; `method="post"` sets `FORM_POST`, which
+  submission rejects with `POST forms not supported`.
+- `<input>` is recognized as `text`/`search`/`email`/`url`/`tel`/
+  `number` (or missing/unknown text defaults), `hidden`, or `submit`.
+  Hidden inputs are stored as `FIELD_HIDDEN` fields; text inputs become
+  `FIELD_TEXT` fields plus `CTRL_TEXT` controls and render inline as
+  `[value padded to 24 columns]` before flushing to their own line;
+  submit inputs become `CTRL_SUBMIT` controls rendered as `[label]`.
+- `SPACE` cycles all controls in page order: links, text boxes and submit
+  buttons. `RETURN` opens a link, edits and submits a text box, or
+  submits a submit button.
+- The text editor uses the message row with `DEL`/backspace erase and
+  `RUN/STOP` cancel; `RETURN` saves the value, updates the stored page
+  line/column field position and submits the containing form.
+- GET submission URL-encodes field names and values (including hidden
+  fields), appends `?`/`&` correctly to an existing query string, rejects
+  `POST`, and reuses the normal navigation/history path.
+
+### Optimizations
+
+Rendering work was reduced without changing the page model or behavior:
+
+- `target_text_block()` has a buffered fast path over printable PETSCII
+  bytes, avoiding per-character callback overhead and redundant wrap
+  checks while preserving space collapsing and heading case mapping.
+- `page_add_line()` copies rows through direct row pointers instead of
+  repeated 2D indexing/row multiplication; `page_line_is_blank()` and the
+  screen draw loop use row pointers as well.
+- `ui_scroll_content()` calls `screen_scroll_up()`/`screen_scroll_down()`
+  in `src/scroll.s`, small 6502 routines that copy the 20x40 content rows
+  of screen RAM and color RAM directly with absolute indexed addressing
+  in 256-byte blocks. Only the newly exposed row is redrawn from the page
+  buffer after each scroll.
+- `html.c` tracks `cur_has_mark`; unmarked lines and blank break lines
+  pass `marks == NULL` to `page_add_line()`, skipping the link-run scan
+  entirely. Lines with no run marks store `marks[row].n = 0` without
+  scanning.
+- `SGML_write()`/`fast_tag()`/`fast_attrs()` avoid the character state
+  machine for ordinary tags, attributes and text runs.
+- Header parsing stores only needed values directly (`g_status`,
+  `g_chunked`, `g_next`, `g_urlbuf`); the body reader reuses `g_urlbuf`
+  as its 64-byte receive buffer and scans for `NO CARRIER` directly.
+- Page URLs moved from a fixed `32 x 96` byte array (3,072 bytes) to a
+  packed null-terminated arena (`URL_ARENA_SIZE` 1,664 bytes, `url_off[32]`
+  offsets and `url_used`), accessed through `page_url()`. The 96-byte
+  string limit and 32-URL cap remain.
+- `PAGE_RUNS` is 4 compact linked-cell runs per rendered line; the `n`
+  counter still records how many runs were stored.
+
+### Build flags
+
+`Makefile` compiles browser and parser sources with size-oriented cc65
+`-O` and assembles `src/scroll.s` with cc65, then links them with
+`-Wl '-D__STACKSIZE__=1024'`. `-I src/lynx_compat` supplies the parser
+headers. The `-O` choice and static buffers keep the linked image within
+the stock 64 KB address space while leaving a small code-size margin.
+`ca65`/`ld65` from the same vendored cc65 tree assemble and link the
+Turbo Tape loader image for the TAP packaging target.
+
+### Disk and cassette packaging
+
+`make dist` builds `build/lynx64.d64` and `build/lynx64.tap`:
+
+- The D64 is created with `c1541` by `tools/mkd64.py` as a plain stock
+  KERNAL disk containing `LYNX64` (interactive, first directory entry)
+  and `LYNX64-AUTO` (compiled-in `START_URL`). Load one from BASIC with
+  `LOAD"LYNX64",8,1` and `RUN` (or the `LYNX64-AUTO` filename for the
+  autostart build).
+- The TAP is generated by `tools/prg2tap.py` from `build/lynx64.prg` and
+  the 178-byte loader image `build/taploader.bin` assembled from
+  `tools/taploader.s` (linked for `$0200` with `tools/taploader.cfg`).
+  It carries the primary `LYNX64` program only as a single turbo payload;
+  `LYNX64-AUTO` remains on the D64.
+- The first tape file uses standard KERNAL format with both copies of the
+  header and data blocks: a 12-byte `10 SYS 2061` BASIC stub at `$0801`,
+  a 16-byte relocator at `$080D` that copies the loader to `$0200`, and the
+  loader bytes at `$081D`. The KERNAL loads this short bootstrap at normal
+  tape speed; `RUN` enters the relocator and starts the loader at `$0200`.
+- The loader switches on the cassette motor, blanks the display (`$D011 =
+  $0B`) so VIC-II badline stalls cannot add jitter to pulse measurements,
+  and measures pulse widths with CIA#2 timer A (`$DD04/$DD05`, threshold
+  272 cycles via `$0110`). It synchronizes on the Turbo Tape pilot byte
+  `$02`, expects the countdown `$09..$01` and block ID byte, reads the
+  exclusive start/end address header (`$02` block), then reads the data
+  block (`$00` block) MSB-first with no parity and verifies the trailing
+  XOR checksum. Bits use 216-cycle `0` pulses (`0x1B` TAP units) and
+  328-cycle `1` pulses (`0x29`); each block has 256 pilot bytes. On success
+  it stops the timer, restores the display (`$D011 = $1B`) and normal
+  memory map (`$01 = $37`), enables IRQs and jumps to `$080D`. A checksum
+  failure flashes the border.
+
+## Memory measurements
+
+Current default build map from `build/lynx64.map` /
+`build/lynx64-auto.map` (4800-baud default, cc65 c64 target,
+`__HIMEM__=$D000`, 1 KB stack at `$CC00-$CFFF`):
+
+| Segment | Start–End | Size (bytes) |
+| --- | --- | ---: |
+| `EXEHDR` | `$0801-$080C` | 12 |
+| `STARTUP` | `$080D-$083F` | 51 |
+| `CODE` | `$0840-$8DAB` | 34,156 |
+| `RODATA` | `$8DAC-$9BC1` | 3,606 |
+| `DATA` | `$9BC2-$9BF5` | 52 |
+| `INIT` | `$9BF6-$9C11` | 28 |
+| `BSS` | `$9C12-$C9D0` | 11,711 |
+| **Load image** | `$0801-$C9D0` | **49,616** |
+
+The `.prg` file is 37,945 bytes (BSS is zero-initialized at run time).
+BSS ends at `$C9D0`, leaving 559 bytes before the reserved stack at
+`$CC00`. The 40x25 screen (`$0400`) and I/O area (`$D000-$DFFF`) are not
+used for program data. Compiler stack and temporaries live in the 1 KB
+`$CC00-$CFFF` stack region.
+
+Parser and renderer object sizes measured with `od65 --dump-segments`:
+
+| Object | CODE | RODATA | BSS | DATA |
+| --- | ---: | ---: | ---: | ---: |
+| `build/lynx/SGML.o` | 9,142 | 33 | 463 | 0 |
+| `build/lynx/HTMLDTD.o` | 520 | 1,703 | 0 | 0 |
+| `build/obj/html.o` | 6,014 | 92 | 354 | 0 |
+
+Total parser code + tables + BSS is 11,861 bytes. `MAX_PAGE_LINES` is 128;
+the line buffer, mark storage and packed URL arena account for the bulk
+of the `Page` BSS.
+
+## Supported and unsupported Lynx features
+
+### Supported
+
+- DTD lookup for 93 HTML elements (known and unknown tags).
+- Start/end tags with mixed/uppercase names, whitespace, self-closing
+  slash, double-quoted, single-quoted and unquoted attributes, boolean
+  attributes and `>` inside quoted values.
+- Common malformed-input recovery: unclosed elements, omitted `p`/`li`/
+  `td`/`th`/`tr`/heading end tags, misnested inline/block tags, stray end
+  tags, `<` not starting a valid tag, comments, doctype/internal subsets,
+  processing instructions and unknown tags.
+- Named entities and decimal/hex numeric entities in text and in
+  attribute values (attribute references require their terminating `;`).
+- Literal skipping of `script`/`style` bodies (including whitespace
+  around literal close tags and a full element stack), EOF flushing of
+  unterminated literal/tag/entity text; `pre`/`xmp`/`listing`
+  preformatted rendering.
+- Link extraction for `a href` with relative/root-relative/query/
+  fragment/absolute HTTP URLs.
+- GET forms with `form action,method`, hidden inputs, text-like inputs,
+  submit buttons, inline control editing, and URL-encoded submission.
+
+### Not supported / omitted
+
+- Full Lynx UI/GridText/curses, POST/form encoding types other than GET
+  URL encoding, cookies, authentication, CSS, JavaScript execution,
+  frames and `base href`.
+- Image loading/decoding or `img` rendering; `<img>` is an ignored empty
+  element and `alt` is not displayed.
+- Character-set selection, Unicode/UTF-8 output, CJK/EUC/SJIS/Big5
+  conversion, CP1252, and the full Lynx entity/chartrans tables.
+  Unsupported raw bytes that are not printable PETSCII are dropped;
+  unknown named/numeric entities are emitted literally (or survive as
+  text characters where printable).
+- Pretty-source, trace/debug, file cache, marked-section includes,
+  `SELECT`/`OPTION`/`OBJECT` alternate parsing, and heap-backed parser
+  buffers.
+- HTTPS/TLS, HTTP chunked responses, POST submission and other protocols.
+- HTML tags outside the compact DTD are treated as unknown tags; tags
+  outside the renderer's supported list are parsed without styling.
+- Arbitrarily deep nesting: the static parser stack is bounded at 12
+  levels plus one overflow tag; parser tags/attributes/entities are
+  bounded at 95 bytes.
+
+## Validation
+
+- `make clean && make autostart && make` succeeds with the parser objects
+  linked into `build/lynx64-auto.prg` and `build/lynx64.prg`; `make dist`
+  also builds `build/lynx64.d64` and the fast-loader `build/lynx64.tap`.
+- The plain D64 has been loaded under VICE with a true 1541 emulation
+  using the stock KERNAL (`LOAD"LYNX64",8,1` then `RUN`) to reach the
+  browser's modem baud selection screen and built-in home page.
+- The TAP image has been loaded under VICE from its KERNAL bootstrap,
+  through the Turbo Tape loader/checksum path, to the browser's modem baud
+  selection screen.
+- The Lynx-derived parser has been exercised against real-world markup:
+  uppercase and unclosed tags, omitted list/table end tags, comments,
+  doctype with an internal subset, processing instructions,
+  script/style skipping with whitespace close tags and full-stack script
+  overflow, quoted/unquoted/single-quoted attributes, `>` inside quoted
+  attribute values, named/numeric entities in text and `href`,
+  nested/misnested anchor recovery, self-closing `br`, ignored `img`, and
+  EOF stack cleanup.
+- The browser flow has been verified under VICE at 300, 1200, 2400 and
+  4800 baud with matching startup-screen selection: startup, navigation,
+  history, reload, redirects, HTTP errors, plain text, long-page
+  truncation/scrolling (including fast screen/color-RAM scrolling), GET
+  form editing/submission (including hidden fields and URL encoding),
+  built-in home page and quit.
+- Rendering benchmark runs cover plain text, simple tags, attributed
+  links, horizontal rules and repeated page begin/end cycles; optimization
+  changes reduced parser/render cost across all workloads compared with
+  the pre-optimization build.
+
+## Risks and remaining limitations
+
+- The parser is intentionally a C64-sized subset of Lynx's parser, not a
+  drop-in replacement for the full Lynx library. Adding further HTML
+  features requires either extending the compact DTD/state machine or
+  reclaiming more page/UI RAM.
+- The 6502 target uses 16-bit `int` and fixed static buffers; attribute,
+  tag and entity strings longer than the configured limits are truncated
+  or ignored rather than dynamically allocated.
+- Stack headroom is tight (559 bytes between BSS end and the reserved
+  stack region in the default build); future code or table additions
+  should watch `build/lynx64-auto.map` with `od65` and the linker map and
+  reclaim memory if needed.
+- The packed URL arena means long URLs consume the shared 1,664-byte arena
+  faster than short ones; a page with many long URLs can reach the arena
+  limit before the 32-URL cap.
+- Serial transport remains raw 8N1 with UP9600 RTS flow control and no
+  retransmission; baud selection must match the modem and VICE
+  `-rsuserbaud` setting.

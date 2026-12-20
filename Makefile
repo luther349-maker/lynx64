@@ -1,0 +1,96 @@
+# Lynx64 - Commodore 64 text web browser
+#
+# Uses the locally-built cc65 toolchain in third_party/cc65.
+#   make            -> build/lynx64.prg (interactive build)
+#   make autostart  -> build/lynx64-auto.prg (opens START_URL at boot)
+#   make dist       -> build/lynx64.d64 (stock KERNAL) and build/lynx64.tap
+#   make clean
+#
+# MODEM_BAUD selects the compiled default baud rate (300/1200/2400/4800).
+
+CC65      := third_party/cc65
+CL65      := $(CC65)/bin/cl65
+CA65      := $(CC65)/bin/ca65
+LD65      := $(CC65)/bin/ld65
+TARGET    := c64
+MODEM_BAUD ?= 4800
+CFLAGS    := -t $(TARGET) -O -I src -I src/lynx_compat \
+             -DMODEM_BAUD=$(MODEM_BAUD)
+PARSER_CFLAGS := -t $(TARGET) -O -I src -I src/lynx_compat
+LDFLAGS   := -t $(TARGET) -Wl '-D__STACKSIZE__=1024'
+PARSER_SOURCES := src/lynx/HTMLDTD.c src/lynx/SGML.c
+PARSER_OBJS := build/lynx/HTMLDTD.o build/lynx/SGML.o
+BROWSER_C := $(filter-out $(PARSER_SOURCES),$(wildcard src/*.c))
+CORE_C    := $(filter-out src/start_url.c,$(BROWSER_C))
+CORE_OBJS := $(patsubst src/%.c,build/obj/%.o,$(CORE_C)) \
+             $(patsubst src/%.s,build/obj/%.o,$(wildcard src/*.s))
+HEADERS   := $(wildcard src/*.h) $(wildcard src/lynx_compat/*.h)
+
+START_URL ?=
+PYTHON    ?= python3
+
+.PHONY: all autostart dist clean FORCE
+
+all: build/lynx64.prg
+
+build build/obj:
+	mkdir -p $@
+
+# Rebuild only when the configured default baud changes.
+FORCE:
+
+build/baud.stamp: FORCE | build
+	@printf '%s\n' '$(MODEM_BAUD)' > $@.tmp
+	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
+
+build/starturl.stamp: FORCE | build
+	@printf '%s\n' '$(START_URL)' > $@.tmp
+	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
+
+build/lynx/%.o: src/lynx/%.c $(HEADERS) Makefile | build
+	@mkdir -p build/lynx
+	$(CL65) $(PARSER_CFLAGS) -c -o $@ $<
+
+build/obj/%.o: src/%.c $(HEADERS) Makefile build/baud.stamp | build/obj
+	$(CL65) $(CFLAGS) -c -o $@ $<
+
+build/obj/%.o: src/%.s $(HEADERS) Makefile build/baud.stamp | build/obj
+	$(CL65) -t $(TARGET) -c -o $@ $<
+
+# Interactive builds have no compiled-in start URL.
+build/obj/start_url.o: src/start_url.c $(HEADERS) Makefile build/baud.stamp | build/obj
+	$(CL65) $(CFLAGS) -DLYNX64_START_URL='""' -c -o $@ $<
+
+# Compile the autostart data separately so the URL never needs shell
+# quoting inside the C compiler command line.
+build/start_url_auto.c: tools/mkstarturl.py Makefile build/starturl.stamp | build
+	$(PYTHON) tools/mkstarturl.py '$(START_URL)' $@
+
+build/obj/start_url_auto.o: build/start_url_auto.c $(HEADERS) Makefile build/starturl.stamp | build/obj
+	$(CL65) $(CFLAGS) -c -o $@ $<
+
+build/lynx64.prg: $(CORE_OBJS) build/obj/start_url.o $(PARSER_OBJS) | build
+	$(CL65) $(LDFLAGS) -m build/lynx64.map -o $@ $(CORE_OBJS) build/obj/start_url.o $(PARSER_OBJS)
+
+build/lynx64-auto.prg: $(CORE_OBJS) build/obj/start_url_auto.o $(PARSER_OBJS) | build
+	$(CL65) $(LDFLAGS) -m build/lynx64-auto.map -o $@ $(CORE_OBJS) build/obj/start_url_auto.o $(PARSER_OBJS)
+
+autostart: build/lynx64-auto.prg
+
+dist: build/lynx64.d64 build/lynx64.tap
+
+build/lynx64.d64: build/lynx64.prg build/lynx64-auto.prg tools/mkd64.py | build
+	$(PYTHON) tools/mkd64.py \
+		--browser build/lynx64.prg --auto build/lynx64-auto.prg \
+		--output $@
+
+build/taploader.bin: tools/taploader.s tools/taploader.cfg | build
+	$(CA65) -t $(TARGET) -o build/taploader.o tools/taploader.s
+	$(LD65) -C tools/taploader.cfg -o $@ build/taploader.o
+
+build/lynx64.tap: build/lynx64.prg build/taploader.bin tools/prg2tap.py | build
+	$(PYTHON) tools/prg2tap.py --loader build/taploader.bin $@ \
+		LYNX64=build/lynx64.prg
+
+clean:
+	rm -rf build

@@ -1,0 +1,6 @@
+cc65 V2.19 (upstream commit 374b4ea28f9ac31594ee63ecf6f83be114398bea)
+https://github.com/cc65/cc65
+
+This is a stripped copy of the locally built toolchain containing only the
+Linux binaries, C/assembler headers, and C64 target linker files/runtime
+needed by the Lynx64 build.  See LICENSE for the upstream license.
