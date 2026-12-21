@@ -14,6 +14,7 @@
 #define MODEM_BAUD_1200  1
 #define MODEM_BAUD_2400  2
 #define MODEM_BAUD_4800  3
+#define MODEM_BAUD_9600  4
 
 unsigned int jiffies(void);
 void delay_ticks(unsigned int ticks);

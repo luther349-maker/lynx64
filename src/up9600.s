@@ -5,7 +5,7 @@
 ; original 1997 UP9600 RS-232 user-port driver.
 ;
 ; Supported timer rates (X / selected index):
-;   0 = 300, 1 = 1200, 2 = 2400, 3 = 4800
+;   0 = 300, 1 = 1200, 2 = 2400, 3 = 4800, 4 = 9600
 ;
 ; C API:
 ;   unsigned char __fastcall__ up9600_start(unsigned char baud_index);
@@ -55,8 +55,8 @@ CR_PBON     = $02
 CR_LOAD     = $10
 CR_SPOUT    = $40
 
-RTS_MIN     = 50
-RTS_MAX     = 200
+RTS_MIN     = 30
+RTS_MAX     = 100
 
 .segment "BSS"
 up_revtab:    .res 128
@@ -191,7 +191,7 @@ _up9600_start:
     sta up_sndtim+1
     ldx up_baud
     beq @noshift
-    inx                      ; index 1 (1200) -> 2 shifts, ... 3 (4800) -> 4
+    inx                      ; index 1 (1200) -> 2 shifts, ... 4 (9600) -> 5
 @shift:
     lsr up_sndtim+1
     ror up_sndtim
@@ -210,8 +210,6 @@ _up9600_start:
     sta $0314
     lda #>up9600_irq
     sta $0315
-    lda #(up9600_nmi_startbit - up9600_nmi_branch - 2)
-    sta up9600_nmi_branch+1
     lda #<up9600_nmi
     sta $0318
     lda #>up9600_nmi
@@ -389,8 +387,10 @@ _up9600_get:
     sbc up_rhead             ; occupancy = tail - head
     cmp #RTS_MIN
     bcs @norts               ; still backed up; keep RTS disabled
-    lda #2                   ; low-water mark: re-enable RTS
-    ora CIA2_PB
+    lda CIA2_PB
+    and #2
+    bne @norts               ; RTS already enabled
+    lda #$ff                 ; low-water mark: re-enable RTS
     sta CIA2_PB
 @norts:
     pla
@@ -468,8 +468,7 @@ _up9600_clear:
     sei
     ldx up_rtail
     stx up_rhead
-    lda #2
-    ora CIA2_PB
+    lda #$ff
     sta CIA2_PB
     plp
     rts
@@ -499,43 +498,42 @@ up9600_irq:
 ;----------------------------------------------------------------------
 ; NMI handler.  Hardware NMI enters $FE43 (SEI) then JMP ($0318).
 ; The 6502 does not save A/X/Y and KERNAL's entry only does SEI, so
-; save all three here before touching CIA registers.
+; save A and X here before touching CIA registers.  Y is never modified.
 ;----------------------------------------------------------------------
 up9600_nmi:
     pha
     txa
     pha
-    tya
-    pha
-    bit CIA2_ICR             ; N = bit 7 (any enabled CIA#2 interrupt)
-up9600_nmi_branch:
-    bmi up9600_nmi_startbit  ; operand patched to current handler
-    ; Not our NMI (e.g. RESTORE key): restore registers and ignore.
-    pla
-    tay
-    pla
-    tax
-    pla
-    rti
+    lda CIA2_ICR             ; read/ack flags; bit 7 = any enabled IRQ
+    bpl up9600_nmi_done      ; not ours (e.g. RESTORE key): ignore
+    and #ICR_SP              ; SDR (byte received) or FLAG (start bit)?
+    bne up9600_nmi_bytrdy
 
 up9600_nmi_startbit:
     bit CIA2_PB              ; reset VICE's UP9600 probe pulse counter
     lda #(CR_LOAD | CR_PBON | CR_START)   ; $13
     sta CIA2_CRB             ; start timer B clocking received bits
     sta CIA2_ICR             ; clear FLAG/TB/TA masks, keep SDR enabled
-    lda #(up9600_nmi_bytrdy - up9600_nmi_branch - 2)
-    sta up9600_nmi_branch+1
     jmp up9600_nmi_done
 
 up9600_nmi_bytrdy:
+    ; Deassert RTS as early as possible: VICE polls RTS in its UP9600
+    ; model only every bit period, and writing RTS low while it has
+    ; already started the next byte drops that byte.  A direct constant
+    ; write avoids racing the mainline's RTS update.
+    lda up_rtail
+    sec
+    sbc up_rhead             ; occupancy before storing this byte
+    cmp #(RTS_MAX - 1)       ; resulting occupancy >= RTS_MAX?
+    bcc @rts_ok
+    lda #$fd                 ; PB1 low = RTS disabled
+    sta CIA2_PB
+@rts_ok:
     bit CIA2_PB              ; reset VICE's PB7/DSR probe pulse counter
-    lda #$92                 ; CR_TOD|CR_LOAD|CR_PBON
+    lda #$92                 ; force-load, PB7 high, stop timer B
     sta CIA2_CRB             ; stop timer B, PB7 high
     lda #$90                 ; IR|FLG: re-enable start-bit NMI
     sta CIA2_ICR
-    lda #(up9600_nmi_startbit - up9600_nmi_branch - 2)
-    sta up9600_nmi_branch+1
-
     lda CIA2_SDR             ; receive byte (bit order reversed)
     cmp #$80                 ; bit 7 -> carry
     and #$7f
@@ -548,18 +546,7 @@ up9600_nmi_bytrdy:
     inx
     stx up_rtail
 
-    ; Disable RTS if the buffer is almost full (>= 200 bytes).
-    sec
-    txa
-    sbc up_rhead
-    cmp #RTS_MAX
-    bcc up9600_nmi_done
-    lda CIA2_PB
-    and #$fd
-    sta CIA2_PB
 up9600_nmi_done:
-    pla
-    tay
     pla
     tax
     pla

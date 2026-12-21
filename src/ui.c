@@ -465,9 +465,12 @@ unsigned char ui_edit_text(char *buf, unsigned char max, const char *label)
 
 /* --- Startup baud-rate selection screen ---------------------------------- */
 
-static const char *const baud_names[4] = {
-    "300", "1200", "2400", "4800"
+#define BAUD_COUNT 5
+
+static const char *const baud_names[BAUD_COUNT] = {
+    "300", "1200", "2400", "4800", "9600"
 };
+static const char baud_suffix[] = " baud";
 
 static void draw_baud_screen(unsigned char selected, const char *dial_target)
 {
@@ -486,7 +489,7 @@ static void draw_baud_screen(unsigned char selected, const char *dial_target)
     draw_text(3, 0, "Pick the rate your adapter is set to:",
               SCREEN_W, C_LIGHT_GREEN, 0);
 
-    for (i = 0; i < 4; ++i) {
+    for (i = 0; i < BAUD_COUNT; ++i) {
         row = (unsigned char)(5 + i * 2);
         line[0] = 0;
         if (i == selected) {
@@ -497,7 +500,7 @@ static void draw_baud_screen(unsigned char selected, const char *dial_target)
             rev = 0;
         }
         u_strcat(line, baud_names[i], sizeof(line));
-        u_strcat(line, " baud", sizeof(line));
+        u_strcat(line, baud_suffix, sizeof(line));
         if (i == DEFAULT_BAUD_INDEX)
             u_strcat(line, "   (default)", sizeof(line));
         draw_text(row, 4, line, SCREEN_W - 4,
@@ -509,16 +512,16 @@ static void draw_baud_screen(unsigned char selected, const char *dial_target)
         u_strcat(line, dial_target, sizeof(line));
     else
         u_strcat(line, "(none - set URL with G)", sizeof(line));
-    draw_text(14, 0, line, SCREEN_W, C_CYAN, 0);
+    draw_text(15, 0, line, SCREEN_W, C_CYAN, 0);
 
     clear_row(ROW_MSG, C_YELLOW);
     u_strcpy(line, "Selected: ", sizeof(line));
     u_strcat(line, baud_names[selected], sizeof(line));
-    u_strcat(line, " baud", sizeof(line));
+    u_strcat(line, baud_suffix, sizeof(line));
     draw_text(ROW_MSG, 0, line, SCREEN_W, C_YELLOW, 0);
 
     clear_row(ROW_KEYS, C_LIGHT_GREEN);
-    draw_text(ROW_KEYS, 0, "RETURN:start  UP/DOWN or 1-4:pick",
+    draw_text(ROW_KEYS, 0, "RETURN:start  UP/DOWN or 1-5:pick",
               SCREEN_W, C_LIGHT_GREEN, 0);
 }
 
@@ -526,8 +529,9 @@ unsigned char ui_select_baud(unsigned char default_index, const char *dial_targe
 {
     unsigned char selected;
     unsigned char c, cmd;
+    signed char step;
 
-    selected = (default_index < 4) ? default_index : 3;
+    selected = (default_index < BAUD_COUNT) ? default_index : 3;
     draw_baud_screen(selected, dial_target);
     for (;;) {
         c = kbd_get();
@@ -535,41 +539,29 @@ unsigned char ui_select_baud(unsigned char default_index, const char *dial_targe
             continue;
         if (c == 13)                   /* RETURN: accept */
             break;
+        step = 0;
         if (c == 145 || c == 17) {     /* cursor up / down */
-            if (c == 145) {
-                if (selected == 0)
-                    selected = 3;
-                else
-                    --selected;
-            } else {
-                if (selected == 3)
-                    selected = 0;
-                else
-                    ++selected;
-            }
-            draw_baud_screen(selected, dial_target);
-            continue;
-        }
-        if (c >= '1' && c <= '4') {
+            step = (c == 145) ? -1 : 1;
+        } else if (c >= '1' && c <= '5') {
             selected = (unsigned char)(c - '1');
             draw_baud_screen(selected, dial_target);
             continue;
+        } else {
+            cmd = key_to_cmd(c);
+            if (cmd == 'k')
+                step = -1;
+            else if (cmd == 'j')
+                step = 1;
         }
-        cmd = key_to_cmd(c);
-        if (cmd == 'k' || cmd == 'j') {
-            if (cmd == 'k') {
-                if (selected == 0)
-                    selected = 3;
-                else
-                    --selected;
-            } else {
-                if (selected == 3)
-                    selected = 0;
-                else
-                    ++selected;
-            }
-            draw_baud_screen(selected, dial_target);
-        }
+        if (step == 0)
+            continue;
+        if (step < 0)
+            selected = (selected == 0) ? (BAUD_COUNT - 1)
+                                       : (unsigned char)(selected - 1);
+        else
+            selected = (selected == BAUD_COUNT - 1) ? 0
+                                                    : (unsigned char)(selected + 1);
+        draw_baud_screen(selected, dial_target);
     }
     return selected;
 }

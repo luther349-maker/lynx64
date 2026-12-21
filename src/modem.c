@@ -16,14 +16,14 @@ extern void __fastcall__ up9600_put(unsigned char c);
 extern void up9600_clear(void);
 
 static unsigned char modem_open_flag = 0;
-static char resp[112];
+static char resp[80];
 static unsigned char resp_len = 0;
 
 static unsigned char modem_baud_index = DEFAULT_BAUD_INDEX;
 
 void modem_set_baud(unsigned char index)
 {
-    if (index <= MODEM_BAUD_4800)
+    if (index <= MODEM_BAUD_9600)
         modem_baud_index = index;
 }
 

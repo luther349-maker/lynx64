@@ -5,8 +5,8 @@ VIC-II text screen and a WiModem/WiFi modem on the user-port RS-232
 interface.
 
 **Project status:** implemented and optimized for a stock 64 KB C64. The
-browser works end to end at 300, 1200, 2400 and 4800 baud (4800 is the
-default), using a trimmed Lynx-derived SGML parser (`src/lynx/SGML.c`),
+browser works end to end at 300, 1200, 2400, 4800 and 9600 baud
+(4800 is the default), using a trimmed Lynx-derived SGML parser (`src/lynx/SGML.c`),
 compact HTML DTD (`src/lynx/HTMLDTD.c`) and a streaming 40-column PETSCII
 renderer. See [`docs/port-plan.md`](docs/port-plan.md) for the parser
 port notes, memory map, optimizations and unsupported features.
@@ -16,10 +16,12 @@ port notes, memory map, optimizations and unsupported features.
 - Stock 40x25 VIC-II direct-screen C64 UI: title/header row, 21 content
   rows, link status row, message row and key-help row.
 - Startup baud selection screen shown before the modem is opened:
-  - 300, 1200, 2400 or 4800 baud, selectable with cursor up/down,
-    `J`/`K` or keys `1`-`4`; `RETURN` accepts.
+  - 300, 1200, 2400, 4800 or 9600 baud, selectable with cursor up/down,
+    `J`/`K` or keys `1`-`5`; `RETURN` accepts.
   - Default selection is 4800 baud (`MODEM_BAUD` at build time can set
-    another default if needed).
+    another default if needed). 9600 is available as an option, but 4800
+    is the safer choice on a stock C64 where high-bitrate receive timing
+    can drop bytes.
   - Shows the modem dial target (`host:port`) for the compiled autostart
     URL, or `(none - set URL with G)` for an interactive build.
   - No automatic baud probing or negotiation: the selected rate must
@@ -134,7 +136,7 @@ port notes, memory map, optimizations and unsupported features.
 - A C compiler for the vendored `cc1541` tool (any `cc`, used by
   `make transwarp`).
 - On real hardware: a C64 with a WiModem-compatible Hayes modem on the
-  user port wired for UP9600 (300-4800 baud selected manually).
+  user port wired for UP9600 (300-9600 baud selected manually).
 - VICE (`x64sc`) is optional for emulator use (connect `rs232net` to a
   real or emulated WiModem).
 
@@ -155,7 +157,7 @@ home page. Set it to open a specific page at boot (e.g.
 `make autostart START_URL=http://example.com/`). The Makefile tracks
 `START_URL` and `MODEM_BAUD` with stamp files, so switching default baud
 or start URL automatically rebuilds the affected targets. `MODEM_BAUD`
-must be one of 300, 1200, 2400 or 4800.
+must be one of 300, 1200, 2400, 4800 or 9600.
 
 `make dist` builds the two packaged C64 artifacts:
 
@@ -252,7 +254,9 @@ prompt enter `http://frogfind.com/?q=commodore+64`.
 - The UP9600 driver assumes the UP9600 user-port wiring and a
   WiModem-compatible modem configured to the same baud rate. There is no
   automatic baud detection: at the startup screen choose the rate the
-  modem actually uses (300, 1200, 2400 or 4800; default 4800).
+  modem actually uses (300, 1200, 2400, 4800 or 9600; default 4800).
+  Prefer 4800 for reliable operation; 9600 is selectable but more
+  sensitive to receive-timing/interrupt latency on a stock C64.
 - Configure the WiModem/adapter manually (for example with a terminal at
   its current speed) to the matching rate; the C64 driver's CIA timer
   values are derived from the selected startup baud.
@@ -308,7 +312,9 @@ prompt enter `http://frogfind.com/?q=commodore+64`.
   unsupported characters are dropped by the renderer.
 - The C64-to-modem serial hop is raw 8N1 with no error-correcting
   protocol. The UP9600 driver and RTS flow control prevent overruns at
-  the supported rates (300-4800), but a byte corrupted or lost on the
+  the supported rates (300-9600; 4800 is the recommended default), but
+  at very high rates an occasional serial byte can still be lost due to
+  C64 receive-timing/interrupt latency, and a byte corrupted or lost on the
   final serial hop cannot be reconstructed by the browser; the WiModem
   has no retransmission mechanism toward the C64 in AT data mode.
 
@@ -318,7 +324,7 @@ prompt enter `http://frogfind.com/?q=commodore+64`.
 | --- | --- |
 | `src/config.h` | Screen layout, feature limits and `MODEM_BAUD` default |
 | `src/main.c` | URL fetch, HTTP request/header/body parsing, form submission, history, key loop |
-| `src/up9600.s` | Custom UP9600 user-port serial driver (300-4800 baud) |
+| `src/up9600.s` | Custom UP9600 user-port serial driver (300-9600 baud) |
 | `src/modem.c`, `src/modem.h` | WiModem/Hayes AT driver, init and hangup flow |
 | `src/rs232.s` | Keyboard input wrapper (`GETIN`) |
 | `src/ui.c`, `src/ui.h` | 40x25 direct-screen drawing, baud selection, control selection, URL/text editors |

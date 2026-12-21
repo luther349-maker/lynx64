@@ -7,7 +7,7 @@
 #   make transwarp  -> build/lynx64-tw.d64 (Krill/Plush Transwarp fastloader)
 #   make clean
 #
-# MODEM_BAUD selects the compiled default baud rate (300/1200/2400/4800).
+# MODEM_BAUD selects the compiled default baud rate (300/1200/2400/4800/9600).
 
 CC65      := third_party/cc65
 CL65      := $(CC65)/bin/cl65

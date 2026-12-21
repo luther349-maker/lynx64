@@ -35,8 +35,10 @@
 #define DEFAULT_BAUD_INDEX 2
 #elif MODEM_BAUD == 4800
 #define DEFAULT_BAUD_INDEX 3
+#elif MODEM_BAUD == 9600
+#define DEFAULT_BAUD_INDEX 4
 #else
-#error "MODEM_BAUD must be 300, 1200, 2400 or 4800"
+#error "MODEM_BAUD must be 300, 1200, 2400, 4800 or 9600"
 #endif
 
 /* Rows on the 25-row screen */

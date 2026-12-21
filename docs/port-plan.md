@@ -280,24 +280,24 @@ Turbo Tape loader image for the TAP packaging target.
 
 Current default build map from `build/lynx64.map` /
 `build/lynx64-auto.map` (4800-baud default, cc65 c64 target,
-`__HIMEM__=$D000`, 1 KB stack at `$CC00-$CFFF`):
+`__HIMEM__=$D000`, 768-byte stack at `$CD00-$CFFF`):
 
 | Segment | Start–End | Size (bytes) |
 | --- | --- | ---: |
 | `EXEHDR` | `$0801-$080C` | 12 |
 | `STARTUP` | `$080D-$083F` | 51 |
-| `CODE` | `$0840-$8F94` | 34,645 |
-| `RODATA` | `$8F95-$9DCD` | 3,641 |
-| `DATA` | `$9DCE-$9E03` | 54 |
-| `INIT` | `$9E04-$9E1F` | 28 |
-| `BSS` | `$9E20-$CBE3` | 11,716 |
-| **Load image** | `$0801-$CBE3` | **50,147** |
+| `CODE` | `$0840-$900B` | 34,764 |
+| `RODATA` | `$900C-$9EC0` | 3,765 |
+| `DATA` | `$9EC1-$9EF6` | 54 |
+| `INIT` | `$9EF7-$9F12` | 28 |
+| `BSS` | `$9F13-$CCB6` | 11,684 |
+| **Load image** | `$0801-$CCB6` | **50,358** |
 
-The `.prg` file is 38,471 bytes (BSS is zero-initialized at run time).
-BSS ends at `$CBE3`, leaving 29 bytes before the reserved stack at
-`$CC00`. The 40x25 screen (`$0400`) and I/O area (`$D000-$DFFF`) are not
-used for program data. Compiler stack and temporaries live in the 1 KB
-`$CC00-$CFFF` stack region.
+The `.prg` file is 38,714 bytes (BSS is zero-initialized at run time).
+BSS ends at `$CCB6`, leaving 74 bytes before the reserved stack at
+`$CD00`. The 40x25 screen (`$0400`) and I/O area (`$D000-$DFFF`) are not
+used for program data. Compiler stack and temporaries live in the 768-byte
+`$CD00-$CFFF` stack region.
 
 Parser and renderer object sizes measured with `od65 --dump-segments`:
 
@@ -305,7 +305,7 @@ Parser and renderer object sizes measured with `od65 --dump-segments`:
 | --- | ---: | ---: | ---: | ---: |
 | `build/lynx/SGML.o` | 9,142 | 33 | 463 | 0 |
 | `build/lynx/HTMLDTD.o` | 520 | 1,703 | 0 | 0 |
-| `build/obj/html.o` | 6,014 | 92 | 354 | 0 |
+| `build/obj/html.o` | 6,174 | 92 | 359 | 0 |
 
 Total parser code + tables + BSS is 11,861 bytes. `MAX_PAGE_LINES` is 128;
 the line buffer, mark storage and packed URL arena account for the bulk
@@ -375,8 +375,10 @@ of the `Page` BSS.
   attribute values, named/numeric entities in text and `href`,
   nested/misnested anchor recovery, self-closing `br`, ignored `img`, and
   EOF stack cleanup.
-- The browser flow has been verified under VICE at 300, 1200, 2400 and
-  4800 baud with matching startup-screen selection: startup, navigation,
+- The browser flow has been verified under VICE at 300, 1200, 2400, 4800
+  and 9600 baud with matching startup-screen selection (4800 remains the
+  default and recommended rate; 9600 is selectable but more sensitive to
+  C64 receive-timing/interrupt latency): startup, navigation,
   history, reload, redirects, HTTP errors, plain text, long-page
   truncation/scrolling (including fast screen/color-RAM scrolling), GET
   form editing/submission (including hidden fields and URL encoding),
