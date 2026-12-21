@@ -19,7 +19,9 @@
 unsigned int jiffies(void);
 void delay_ticks(unsigned int ticks);
 
+#ifndef LYNX64_ACIA
 void modem_set_baud(unsigned char index);
+#endif
 unsigned char modem_start(void);
 void modem_stop(void);
 int modem_getc(void);

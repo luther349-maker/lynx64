@@ -463,6 +463,7 @@ unsigned char ui_edit_text(char *buf, unsigned char max, const char *label)
     }
 }
 
+#ifndef LYNX64_ACIA
 /* --- Startup baud-rate selection screen ---------------------------------- */
 
 #define BAUD_COUNT 5
@@ -565,4 +566,5 @@ unsigned char ui_select_baud(unsigned char default_index, const char *dial_targe
     }
     return selected;
 }
+#endif /* !LYNX64_ACIA */
 

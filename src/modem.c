@@ -1,24 +1,46 @@
 /*
- * WiModem / Hayes modem driver for the C64 user port over UP9600.
+ * Hayes modem driver for Lynx64.
  *
- * The C64 side uses the custom UP9600 serial driver in up9600.s.  The
- * selected baud rate is chosen manually at startup and must match the
- * rate configured on the attached WiModem/adapter (default 4800).
+ * UP9600 builds use the custom user-port serial driver in up9600.s and
+ * a manually selected startup baud rate matching the attached WiModem /
+ * WiModem-compatible adapter (default 4800).
+ *
+ * Ultimate 64 builds use the C64 Ultimate's built-in emulated MOS 6551
+ * ACIA through the driver in acia6551.s at fixed 9600 baud.  The
+ * AT/HTTP command flow is shared.
  */
 #include "config.h"
 #include "modem.h"
 #include "util.h"
 
+#ifdef LYNX64_ACIA
+extern unsigned char acia_start(void);
+extern void acia_stop(void);
+extern int acia_get(void);
+extern void __fastcall__ acia_put(unsigned char c);
+extern void acia_clear(void);
+#define serial_stop  acia_stop
+#define serial_get   acia_get
+#define serial_put   acia_put
+#define serial_clear acia_clear
+#else
 extern unsigned char __fastcall__ up9600_start(unsigned char baud_index);
 extern void up9600_stop(void);
 extern int up9600_get(void);
 extern void __fastcall__ up9600_put(unsigned char c);
 extern void up9600_clear(void);
+#define serial_start up9600_start
+#define serial_stop  up9600_stop
+#define serial_get   up9600_get
+#define serial_put   up9600_put
+#define serial_clear up9600_clear
+#endif
 
 static unsigned char modem_open_flag = 0;
 static char resp[80];
 static unsigned char resp_len = 0;
 
+#ifndef LYNX64_ACIA
 static unsigned char modem_baud_index = DEFAULT_BAUD_INDEX;
 
 void modem_set_baud(unsigned char index)
@@ -26,6 +48,7 @@ void modem_set_baud(unsigned char index)
     if (index <= MODEM_BAUD_9600)
         modem_baud_index = index;
 }
+#endif
 
 unsigned int jiffies(void)
 {
@@ -50,13 +73,13 @@ int modem_getc(void)
 {
     if (!modem_open_flag)
         return -1;
-    return up9600_get();
+    return serial_get();
 }
 
 void modem_puts(const char *s)
 {
     while (*s != 0) {
-        up9600_put(u_petscii_to_ascii((unsigned char)*s));
+        serial_put(u_petscii_to_ascii((unsigned char)*s));
         ++s;
     }
 }
@@ -126,12 +149,16 @@ unsigned char modem_start(void)
     if (modem_open_flag)
         return 1;
 
-    if (!up9600_start(modem_baud_index)) {
-        /* UP9600 interface not detected (or wrong wiring). */
+#ifdef LYNX64_ACIA
+    if (!acia_start()) {
+#else
+    if (!serial_start(modem_baud_index)) {
+#endif
+        /* Serial interface not detected (or wrong wiring). */
         return 0;
     }
     modem_open_flag = 1;
-    up9600_clear();
+    serial_clear();
 
     /* Let the line settle, then send CRs and probe with AT. */
     delay_ticks(20);
@@ -145,12 +172,12 @@ unsigned char modem_start(void)
         delay_ticks(10);
         modem_puts("AT\015");
         if (modem_wait_result(150) != MODEM_OK) {
-            up9600_stop();
+            serial_stop();
             modem_open_flag = 0;
             return 0;
         }
     }
-    up9600_clear();
+    serial_clear();
     (void)at_ok("ATE0\015", 120);
     return 1;
 }
@@ -158,7 +185,7 @@ unsigned char modem_start(void)
 void modem_stop(void)
 {
     if (modem_open_flag) {
-        up9600_stop();
+        serial_stop();
         modem_open_flag = 0;
     }
 }

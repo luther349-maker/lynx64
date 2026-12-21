@@ -1,13 +1,17 @@
 # Lynx64 - Commodore 64 text web browser
 #
 # Uses the locally-built cc65 toolchain in third_party/cc65.
-#   make            -> build/lynx64.prg (interactive build)
+#   make            -> build/lynx64.prg (interactive UP9600 build)
 #   make autostart  -> build/lynx64-auto.prg (opens START_URL at boot)
+#   make ultimate   -> build/lynx64-u64.prg and build/lynx64-u64-auto.prg
+#                      (C64 Ultimate MOS 6551 ACIA build; PRGs only)
 #   make dist       -> build/lynx64.d64 (stock KERNAL) and build/lynx64.tap
 #   make transwarp  -> build/lynx64-tw.d64 (Krill/Plush Transwarp fastloader)
 #   make clean
 #
-# MODEM_BAUD selects the compiled default baud rate (300/1200/2400/4800/9600).
+# MODEM_BAUD selects the UP9600 build's initial startup-screen baud rate
+# (300/1200/2400/4800/9600; default 4800).  The Ultimate ACIA build is
+# fixed at 9600 baud.
 
 CC65      := third_party/cc65
 CL65      := $(CC65)/bin/cl65
@@ -23,18 +27,29 @@ PARSER_SOURCES := src/lynx/HTMLDTD.c src/lynx/SGML.c
 PARSER_OBJS := build/lynx/HTMLDTD.o build/lynx/SGML.o
 BROWSER_C := $(filter-out $(PARSER_SOURCES),$(wildcard src/*.c))
 CORE_C    := $(filter-out src/start_url.c,$(BROWSER_C))
+ALL_ASM   := $(wildcard src/*.s)
+CORE_ASM  := $(filter-out src/acia6551.s,$(ALL_ASM))
 CORE_OBJS := $(patsubst src/%.c,build/obj/%.o,$(CORE_C)) \
-             $(patsubst src/%.s,build/obj/%.o,$(wildcard src/*.s))
+             $(patsubst src/%.s,build/obj/%.o,$(CORE_ASM))
+
+# Separate C64 Ultimate (MOS 6551 ACIA, fixed 9600 baud) build objects.
+# The ACIA build excludes up9600.s, and the UP9600 build excludes
+# acia6551.s, so both drivers never share memory or symbols.
+ACIA_CFLAGS     := -t $(TARGET) -O -I src -I src/lynx_compat -DLYNX64_ACIA=1
+ACIA_OBJDIR     := build/u64/obj
+ACIA_ASM        := $(filter-out src/up9600.s,$(ALL_ASM))
+ACIA_CORE_OBJS  := $(patsubst src/%.c,$(ACIA_OBJDIR)/%.o,$(CORE_C)) \
+                   $(patsubst src/%.s,$(ACIA_OBJDIR)/%.o,$(ACIA_ASM))
 HEADERS   := $(wildcard src/*.h) $(wildcard src/lynx_compat/*.h)
 
 START_URL ?=
 PYTHON    ?= python3
 
-.PHONY: all autostart dist clean FORCE
+.PHONY: all autostart ultimate dist transwarp clean FORCE
 
 all: build/lynx64.prg
 
-build build/obj:
+build build/obj build/u64/obj:
 	mkdir -p $@
 
 # Rebuild only when the configured default baud changes.
@@ -77,6 +92,27 @@ build/lynx64-auto.prg: $(CORE_OBJS) build/obj/start_url_auto.o $(PARSER_OBJS) | 
 	$(CL65) $(LDFLAGS) -m build/lynx64-auto.map -o $@ $(CORE_OBJS) build/obj/start_url_auto.o $(PARSER_OBJS)
 
 autostart: build/lynx64-auto.prg
+
+# --- C64 Ultimate / MOS 6551 ACIA build (fixed 9600 baud) -------------
+$(ACIA_OBJDIR)/%.o: src/%.c $(HEADERS) Makefile | $(ACIA_OBJDIR)
+	$(CL65) $(ACIA_CFLAGS) -c -o $@ $<
+
+$(ACIA_OBJDIR)/%.o: src/%.s $(HEADERS) Makefile | $(ACIA_OBJDIR)
+	$(CL65) -t $(TARGET) -c -o $@ $<
+
+$(ACIA_OBJDIR)/start_url.o: src/start_url.c $(HEADERS) Makefile | $(ACIA_OBJDIR)
+	$(CL65) $(ACIA_CFLAGS) -DLYNX64_START_URL='""' -c -o $@ $<
+
+$(ACIA_OBJDIR)/start_url_auto.o: build/start_url_auto.c $(HEADERS) Makefile build/starturl.stamp | $(ACIA_OBJDIR)
+	$(CL65) $(ACIA_CFLAGS) -c -o $@ $<
+
+build/lynx64-u64.prg: $(ACIA_CORE_OBJS) $(ACIA_OBJDIR)/start_url.o $(PARSER_OBJS) | build
+	$(CL65) $(LDFLAGS) -m build/lynx64-u64.map -o $@ $(ACIA_CORE_OBJS) $(ACIA_OBJDIR)/start_url.o $(PARSER_OBJS)
+
+build/lynx64-u64-auto.prg: $(ACIA_CORE_OBJS) $(ACIA_OBJDIR)/start_url_auto.o $(PARSER_OBJS) | build
+	$(CL65) $(LDFLAGS) -m build/lynx64-u64-auto.map -o $@ $(ACIA_CORE_OBJS) $(ACIA_OBJDIR)/start_url_auto.o $(PARSER_OBJS)
+
+ultimate: build/lynx64-u64.prg build/lynx64-u64-auto.prg
 
 dist: build/lynx64.d64 build/lynx64.tap
 

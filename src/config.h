@@ -21,8 +21,8 @@
 /* Number of compact linked-cell runs stored per rendered line. */
 #define PAGE_RUNS       4
 
-/* Default modem baud rate; the startup screen lets the user pick another
-   rate to match the attached UP9600 adapter/hardware. */
+/* Default baud rate for the UP9600 startup screen (the Ultimate ACIA
+   build is fixed at 9600 baud and ignores MODEM_BAUD). */
 #ifndef MODEM_BAUD
 #define MODEM_BAUD      4800
 #endif

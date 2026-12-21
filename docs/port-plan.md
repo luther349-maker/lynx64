@@ -237,12 +237,56 @@ Rendering work was reduced without changing the page model or behavior:
 ### Build flags
 
 `Makefile` compiles browser and parser sources with size-oriented cc65
-`-O` and assembles `src/scroll.s` with cc65, then links them with
-`-Wl '-D__STACKSIZE__=1024'`. `-I src/lynx_compat` supplies the parser
+`-O`, assembles the drivers with cc65, and links with
+`-Wl '-D__STACKSIZE__=768'`. `-I src/lynx_compat` supplies the parser
 headers. The `-O` choice and static buffers keep the linked image within
 the stock 64 KB address space while leaving a small code-size margin.
 `ca65`/`ld65` from the same vendored cc65 tree assemble and link the
 Turbo Tape loader image for the TAP packaging target.
+
+### Ultimate 64 / MOS 6551 ACIA build
+
+`make ultimate` builds PRG-only `build/lynx64-u64.prg` (interactive) and
+`build/lynx64-u64-auto.prg` (autostart) with `-DLYNX64_ACIA=1` and a
+separate `build/u64/obj` tree. The UP9600 build excludes
+`src/acia6551.s`; the Ultimate build excludes `src/up9600.s`, so the two
+transport drivers never share memory or symbols. The Ultimate build is
+fixed at 9600 baud, ignores `MODEM_BAUD`, and compiles out the startup
+baud selector (`src/ui.c`, `src/main.c`) and `modem_set_baud`.
+
+`src/acia6551.s` drives the Ultimate's built-in emulated MOS 6551 ACIA
+at `$DE00` with the Modem Settings **ACIA (6551) Mapping** set to
+**DE00/IRQ** (IRQ mapping only; no NMI mapping):
+
+- Control register `$DE03 = $1E` selects 8 bits, 1 stop bit, no parity,
+  internal clock, 9600 baud. Command `$09` enables DTR/TX and RX IRQ with
+  RTS asserted; `$01` drops RTS/asserts RX pause; `$02` stops/resets the
+  port.
+- A KERNAL `$0314` IRQ handler reads `$DE01` status, drains `$DE00` while
+  RX-full is set, and chains to the saved KERNAL handler via `jmp $EA31`.
+  `acia_start` saves the vector and `acia_stop` restores it and resets
+  the ACIA on quit.
+- Received bytes enter a 256-byte ring buffer. The IRQ handler pauses RX
+  with command `$01` at 192 buffered bytes; `acia_get` resumes with `$09`
+  below 64 buffered bytes and re-asserts RTS before transmit. `acia_put`
+  keeps each status/data RX check atomic (brief SEI) with the IRQ handler
+  so a byte is neither duplicated nor lost between polling and IRQ.
+- The U64 VHDL ACIA uses the standard 6551 rate table and clears status
+  IRQ on status read; data read clears RX-full/errors. Both the U64 VHDL
+  and VICE have a one-byte RX holding register without a FIFO, so the
+  ring plus RTS pause is required to avoid overruns at 9600.
+
+Hardware/VICE settings:
+
+- Ultimate 64 Modem Settings: **ACIA (6551) Mapping** = `DE00/IRQ`,
+  **Hardware Mode** = `SwiftLink` (default), **RTS Handshake (Rx)** =
+  `Enabled` (must remain enabled so the RTS pause stops RX), and
+  **Drop connection on DTR low** enabled. Other handshaking defaults are
+  left intact.
+- VICE: `-acia1 -acia1base 0xDE00 -acia1irq 2 -acia1mode 0 -myaciadev 0
+  -rsdev1 <pty-or-device> -rsdev1baud 9600`. Mode 0 is VICE's Normal
+  6551 rate table; SwiftLink mode 1 doubles rates and does not match the
+  Ultimate VHDL ACIA.
 
 ### Disk and cassette packaging
 
@@ -278,7 +322,7 @@ Turbo Tape loader image for the TAP packaging target.
 
 ## Memory measurements
 
-Current default build map from `build/lynx64.map` /
+Current default UP9600 build map from `build/lynx64.map` /
 `build/lynx64-auto.map` (4800-baud default, cc65 c64 target,
 `__HIMEM__=$D000`, 768-byte stack at `$CD00-$CFFF`):
 
@@ -286,18 +330,34 @@ Current default build map from `build/lynx64.map` /
 | --- | --- | ---: |
 | `EXEHDR` | `$0801-$080C` | 12 |
 | `STARTUP` | `$080D-$083F` | 51 |
-| `CODE` | `$0840-$900B` | 34,764 |
-| `RODATA` | `$900C-$9EC0` | 3,765 |
-| `DATA` | `$9EC1-$9EF6` | 54 |
-| `INIT` | `$9EF7-$9F12` | 28 |
-| `BSS` | `$9F13-$CCB6` | 11,684 |
-| **Load image** | `$0801-$CCB6` | **50,358** |
+| `CODE` | `$0840-$901B` | 34,780 |
+| `RODATA` | `$901C-$9ED0` | 3,765 |
+| `DATA` | `$9ED1-$9F06` | 54 |
+| `INIT` | `$9F07-$9F22` | 28 |
+| `BSS` | `$9F23-$CCC6` | 11,684 |
+| **Load image** | `$0801-$CCC6` | **50,374** |
 
-The `.prg` file is 38,714 bytes (BSS is zero-initialized at run time).
-BSS ends at `$CCB6`, leaving 74 bytes before the reserved stack at
+The `.prg` file is 38,730 bytes (BSS is zero-initialized at run time).
+BSS ends at `$CCC6`, leaving 58 bytes before the reserved stack at
 `$CD00`. The 40x25 screen (`$0400`) and I/O area (`$D000-$DFFF`) are not
 used for program data. Compiler stack and temporaries live in the 768-byte
 `$CD00-$CFFF` stack region.
+
+The Ultimate ACIA build map (`build/lynx64-u64.map` /
+`build/lynx64-u64-auto.map`) drops the UP9600 driver, baud selector and
+setbaud state and links `acia6551.o`:
+
+| Segment | Start–End | Size (bytes) |
+| --- | --- | ---: |
+| `CODE` | `$0840-$8A9C` | 33,373 |
+| `RODATA` | `$8A9D-$9855` | 3,513 |
+| `DATA` | `$9856-$988A` | 53 |
+| `INIT` | `$988B-$98A6` | 28 |
+| `BSS` | `$98A7-$C5B3` | 11,533 |
+| **Load image** | `$0801-$C5B3` | **48,563** |
+
+Its `.prg` file is 37,070 bytes and BSS ends at `$C5B3`, leaving 1,869
+bytes before the reserved `$CD00` stack region.
 
 Parser and renderer object sizes measured with `od65 --dump-segments`:
 
@@ -375,14 +435,30 @@ of the `Page` BSS.
   attribute values, named/numeric entities in text and `href`,
   nested/misnested anchor recovery, self-closing `br`, ignored `img`, and
   EOF stack cleanup.
-- The browser flow has been verified under VICE at 300, 1200, 2400, 4800
-  and 9600 baud with matching startup-screen selection (4800 remains the
-  default and recommended rate; 9600 is selectable but more sensitive to
-  C64 receive-timing/interrupt latency): startup, navigation,
+- The UP9600 browser flow has been verified under VICE at 300, 1200, 2400,
+  4800 and 9600 baud with matching startup-screen selection (4800 remains
+  the default and recommended rate; 9600 is selectable but more sensitive
+  to C64 receive-timing/interrupt latency): startup, navigation,
   history, reload, redirects, HTTP errors, plain text, long-page
   truncation/scrolling (including fast screen/color-RAM scrolling), GET
   form editing/submission (including hidden fields and URL encoding),
-  built-in home page and quit.
+  built-in home page and quit. Default 4800 RETURN-only startup plus
+  navigation, 9600 option selection matching VICE `-rsuserbaud`/emulator
+  logs, and repeated 4800 stress reloads were re-verified for this build.
+- The Ultimate ACIA build has been verified in VICE with
+  `-acia1 -acia1base 0xDE00 -acia1irq 2 -acia1mode 0 -myaciadev 0
+  -rsdev1 <pty> -rsdev1baud 9600` against the PTY WiModem emulator:
+  interactive startup skips the baud selector and reaches the home page
+  without UP9600/WiModem wording; `G` URL entry fetches the local test page
+  at fixed 9600 (`$DE02=$09`, `$DE03=$1E`, ACIA IRQ status reads); GET form
+  editing/submission works; autostart navigation and reload work;
+  `Q` quits with ACIA command `$02` and restores `$0314/$0315` to `$EA31`;
+  a 1368-byte page fetched five times plus scrolling matched every line
+  exactly with RTS flow control exercising the RX ring; and a real-world
+  `http://frogfind.com/` autostart plus FrogFind search form submission
+  loaded real search results through the host network. Physical Ultimate
+  64 hardware validation (DE00/IRQ mapping, RTS pause, and modem settings
+  above) is still required.
 - Rendering benchmark runs cover plain text, simple tags, attributed
   links, horizontal rules and repeated page begin/end cycles; optimization
   changes reduced parser/render cost across all workloads compared with
@@ -397,10 +473,16 @@ of the `Page` BSS.
 - The 6502 target uses 16-bit `int` and fixed static buffers; attribute,
   tag and entity strings longer than the configured limits are truncated
   or ignored rather than dynamically allocated.
-- Stack headroom is very tight (29 bytes between BSS end and the
-  reserved stack region in the default build); future code or table
-  additions should watch `build/lynx64-auto.map` with `od65` and the
-  linker map and reclaim memory if needed.
+- Stack headroom in the default UP9600 build is tight (58 bytes between
+  BSS end and the reserved stack region); future code or table additions
+  should watch `build/lynx64-auto.map` with `od65` and the linker map and
+  reclaim memory if needed. The Ultimate ACIA build has 1,869 bytes of
+  BSS-to-stack headroom.
+- The Ultimate ACIA build relies on the Ultimate's built-in MOS 6551
+  emulation and RTS RX-handshake setting; it is PRG-only and its physical
+  hardware behavior has not yet been validated on a real Ultimate 64.
+  VICE mode 0 Normal must be used rather than SwiftLink mode 1 to match
+  the U64 VHDL rate table.
 - Continuation re-parses from the document start on every `N`, so links
   or forms that begin before a page boundary and continue onto the next
   page are subject to renderer boundary handling; hidden form fields are
@@ -408,6 +490,9 @@ of the `Page` BSS.
 - The packed URL arena means long URLs consume the shared 1,664-byte arena
   faster than short ones; a page with many long URLs can reach the arena
   limit before the 32-URL cap.
-- Serial transport remains raw 8N1 with UP9600 RTS flow control and no
-  retransmission; baud selection must match the modem and VICE
-  `-rsuserbaud` setting.
+- Serial transport remains raw 8N1 with no retransmission toward the
+  C64. For UP9600, selected baud must match the modem and VICE
+  `-rsuserbaud` setting. For the Ultimate build the rate is fixed at 9600
+  and must match the modem/ACIA/VICE `-rsdev1baud`; the IRQ ring plus RTS
+  flow control prevents RX overruns in VICE stress tests, but real
+  hardware remains to be validated.

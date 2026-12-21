@@ -2,20 +2,25 @@
 
 A text-mode web browser for the Commodore 64, using a stock 40-column
 VIC-II text screen and a WiModem/WiFi modem on the user-port RS-232
-interface.
+interface. A separate C64 Ultimate build uses the built-in MOS 6551 ACIA
+modem emulation instead.
 
 **Project status:** implemented and optimized for a stock 64 KB C64. The
-browser works end to end at 300, 1200, 2400, 4800 and 9600 baud
+UP9600 browser works end to end at 300, 1200, 2400, 4800 and 9600 baud
 (4800 is the default), using a trimmed Lynx-derived SGML parser (`src/lynx/SGML.c`),
 compact HTML DTD (`src/lynx/HTMLDTD.c`) and a streaming 40-column PETSCII
-renderer. See [`docs/port-plan.md`](docs/port-plan.md) for the parser
-port notes, memory map, optimizations and unsupported features.
+renderer. The separate C64 Ultimate ACIA build is fixed at 9600 baud and
+has been verified in VICE's MOS 6551 ACIA emulation; physical Ultimate 64
+hardware validation is still required. See [`docs/port-plan.md`](docs/port-plan.md)
+for the parser port notes, memory map, optimizations and unsupported
+features.
 
 ## Features
 
 - Stock 40x25 VIC-II direct-screen C64 UI: title/header row, 21 content
   rows, link status row, message row and key-help row.
-- Startup baud selection screen shown before the modem is opened:
+- Startup baud selection screen shown before the modem is opened in the
+  UP9600 build (the Ultimate ACIA build skips it and uses fixed 9600):
   - 300, 1200, 2400, 4800 or 9600 baud, selectable with cursor up/down,
     `J`/`K` or keys `1`-`5`; `RETURN` accepts.
   - Default selection is 4800 baud (`MODEM_BAUD` at build time can set
@@ -37,6 +42,18 @@ port notes, memory map, optimizations and unsupported features.
   - Replaces the stock KERNAL RS-232 bit-banging path; the KERNAL 60 Hz
     timer is moved to CIA#1 timer B while the driver is active and the
     original vectors/timer state are restored on stop.
+- Separate C64 Ultimate / C64 Ultimate 64 ACIA build (`make ultimate`):
+  - Uses the Ultimate's built-in emulated MOS 6551 ACIA at `$DE00` with
+    the Modem Settings **ACIA (6551) Mapping** set to **DE00/IRQ**.
+  - Fixed 9600 baud, 8N1 (`$DE03 = $1E`); skips the startup baud selector
+    and ignores `MODEM_BAUD` at build time.
+  - IRQ-driven 256-byte receive ring (`src/acia6551.s`) with RTS flow
+    control: pauses RX at 192 buffered bytes, resumes below 64, chains the
+    KERNAL `$0314` IRQ vector, and resets the ACIA/restores the vector on
+    quit. No NMI mapping is used.
+  - Built as PRG files only (`build/lynx64-u64.prg`,
+    `build/lynx64-u64-auto.prg`); excludes `src/up9600.s` so the UP9600
+    and ACIA drivers never share memory or symbols.
 - Lynx-derived streaming HTML parser and 40-column PETSCII renderer:
   - The tokenizer/parser in `src/lynx/SGML.c` preserves the relevant
     Lynx `SGML.c` state-machine structure: DTD binary-searched tag/attribute
@@ -136,28 +153,37 @@ port notes, memory map, optimizations and unsupported features.
 - A C compiler for the vendored `cc1541` tool (any `cc`, used by
   `make transwarp`).
 - On real hardware: a C64 with a WiModem-compatible Hayes modem on the
-  user port wired for UP9600 (300-9600 baud selected manually).
+  user port wired for UP9600 (300-9600 baud selected manually), or a
+  C64 Ultimate / Ultimate 64 with its built-in ACIA modem emulation
+  configured as described below (fixed 9600 baud).
 - VICE (`x64sc`) is optional for emulator use (connect `rs232net` to a
-  real or emulated WiModem).
+  real or emulated WiModem, or use its MOS 6551 ACIA emulation for the
+  Ultimate build).
+- `tools/wimodem_emulator.py` (Python 3) is available for testing the
+  Hayes/WiModem protocol over a PTY/TCP bridge without physical hardware.
 
 ## Build
 
 ```sh
-make                 # build/lynx64.prg (interactive, default 4800 baud)
+make                 # build/lynx64.prg (interactive UP9600, 4800 default)
 make autostart       # build/lynx64-auto.prg (opens START_URL)
 make autostart START_URL=http://example.com/
-make MODEM_BAUD=1200 autostart   # change compiled default baud
+make MODEM_BAUD=1200 autostart   # change UP9600 startup-screen default baud
+make ultimate        # build/lynx64-u64.prg + build/lynx64-u64-auto.prg
+make ultimate START_URL=http://example.com/   # Ultimate ACIA, fixed 9600
 make dist            # build/lynx64.d64 (stock KERNAL) + build/lynx64.tap
 make transwarp       # build/lynx64-tw.d64 (Transwarp fastloader disk)
 make clean
 ```
 
-`START_URL` is empty by default, so `make autostart` shows the built-in
-home page. Set it to open a specific page at boot (e.g.
-`make autostart START_URL=http://example.com/`). The Makefile tracks
+`START_URL` is empty by default, so `make autostart` / `make ultimate`
+show the built-in home page. Set it to open a specific page at boot
+(e.g. `make ultimate START_URL=http://example.com/`). The Makefile tracks
 `START_URL` and `MODEM_BAUD` with stamp files, so switching default baud
 or start URL automatically rebuilds the affected targets. `MODEM_BAUD`
-must be one of 300, 1200, 2400, 4800 or 9600.
+selects the UP9600 build's initial startup-screen selection and must be
+one of 300, 1200, 2400, 4800 or 9600. The Ultimate ACIA build is fixed at
+9600 baud and ignores `MODEM_BAUD`.
 
 `make dist` builds the two packaged C64 artifacts:
 
@@ -263,6 +289,44 @@ prompt enter `http://frogfind.com/?q=commodore+64`.
 - Powering off / resetting returns cleanly to BASIC; `Q` stops the
   driver and restores the KERNAL IRQ/NMI vectors, timers and CIA state.
 
+### Ultimate 64 / C64 Ultimate setup (ACIA build)
+
+Use `make ultimate` (optionally with `START_URL=...`) to build
+`build/lynx64-u64.prg` and `build/lynx64-u64-auto.prg`. These are PRG-only
+artifacts; no D64/TAP or UP9600 user-port wiring is involved. Copy the
+chosen PRG through the Ultimate menu/SD2IEC and run it. The build has no
+startup baud selector and always uses fixed 9600 baud, 8N1; there is no
+automatic negotiation, so the modem/network side must also use 9600.
+
+In the Ultimate 64 **Modem Settings**:
+
+- **ACIA (6551) Mapping**: `DE00/IRQ` (IRQ mapping is required; NMI
+  mapping is not supported by this build).
+- **Hardware Mode**: `SwiftLink` (default).
+- **RTS Handshake (Rx)**: `Enabled` (default and required--the driver
+  uses RTS to pause RX at the ring high-water mark, preventing dropped
+  bytes during page rendering).
+- Keep **Drop connection on DTR low** enabled (`DTR` low ends the
+  connection cleanly) and leave the other handshaking defaults intact.
+
+For VICE testing, emulate the Ultimate ACIA in Normal mode:
+
+```sh
+x64sc -default -autostartprgmode 1 -autostart build/lynx64-u64-auto.prg \
+  +sound -sounddev dummy -remotemonitor \
+  -acia1 -acia1base 0xDE00 -acia1irq 2 -acia1mode 0 -myaciadev 0 \
+  -rsdev1 <pty-or-device> -rsdev1baud 9600
+```
+
+`-acia1mode 0` selects VICE's Normal 6551 baud table, matching the
+Ultimate 64 VHDL ACIA; VICE SwiftLink mode 1 doubles rates and does not
+match. The ACIA implementation (both VHDL and VICE) has a one-byte RX
+holding register with no FIFO, so the driver's IRQ ring and RTS pause are
+important at 9600. This path has been validated in VICE with the local
+modem emulator, including autostart/interactive fetch, real-world
+FrogFind search, repeated stress reloads, form submission and quit/reset;
+validation on physical Ultimate 64 hardware is still pending.
+
 ## Known limitations
 
 - The parser is a trimmed Lynx-derived `SGML.c` plus compact
@@ -324,8 +388,9 @@ prompt enter `http://frogfind.com/?q=commodore+64`.
 | --- | --- |
 | `src/config.h` | Screen layout, feature limits and `MODEM_BAUD` default |
 | `src/main.c` | URL fetch, HTTP request/header/body parsing, form submission, history, key loop |
-| `src/up9600.s` | Custom UP9600 user-port serial driver (300-9600 baud) |
-| `src/modem.c`, `src/modem.h` | WiModem/Hayes AT driver, init and hangup flow |
+| `src/up9600.s` | Custom UP9600 user-port serial driver (UP9600 build, 300-9600 baud) |
+| `src/acia6551.s` | MOS 6551 ACIA driver for the Ultimate build (fixed 9600, IRQ/RTS flow control) |
+| `src/modem.c`, `src/modem.h` | Shared Hayes AT driver; selects UP9600 or ACIA transport |
 | `src/rs232.s` | Keyboard input wrapper (`GETIN`) |
 | `src/ui.c`, `src/ui.h` | 40x25 direct-screen drawing, baud selection, control selection, URL/text editors |
 | `src/scroll.s` | Fast 6502 content-area scroll (screen RAM and color RAM) |
@@ -338,6 +403,7 @@ prompt enter `http://frogfind.com/?q=commodore+64`.
 | `src/util.c`, `src/util.h` | PETSCII/ASCII conversion and string helpers |
 | `src/start_url.c` | Empty default start URL for interactive build |
 | `tools/mkstarturl.py` | Generates autostart URL C source |
+| `tools/wimodem_emulator.py` | PTY/TCP Hayes/WiModem emulator for VICE tests |
 | `tools/mkd64.py` | Builds the plain D64 image with `c1541` |
 | `tools/taploader.s`, `tools/taploader.cfg` | 178-byte Turbo Tape loader assembled for `$0200` |
 | `tools/prg2tap.py` | Builds the fast-loader `.tap` from the loader and PRG |

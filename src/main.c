@@ -221,7 +221,11 @@ static unsigned char fetch_page(const char *start, unsigned int skip_lines)
             return 0;
         }
         if (!modem_start()) {
+#ifdef LYNX64_ACIA
+            show_msg("No response from ACIA modem");
+#else
             show_msg("No response from WiModem");
+#endif
             return 0;
         }
 
@@ -573,8 +577,11 @@ static void scroll_by(int delta)
 
 void main(void)
 {
-    unsigned char c, cmd, baud;
+    unsigned char c, cmd;
     const char *boot_url = start_url;
+#ifndef LYNX64_ACIA
+    unsigned char baud;
+#endif
 
     g_next[0] = 0;
     if (boot_url[0] != 0 &&
@@ -587,9 +594,11 @@ void main(void)
     }
 
     ui_init();
+#ifndef LYNX64_ACIA
     baud = ui_select_baud(DEFAULT_BAUD_INDEX, g_next);
     modem_set_baud(baud);
     ui_init();
+#endif
     welcome_load();
     ui_draw();
 
