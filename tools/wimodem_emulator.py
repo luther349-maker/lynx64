@@ -24,7 +24,6 @@ import selectors
 import signal
 import socket
 import sys
-import termios
 import time
 import tty
 
@@ -50,7 +49,7 @@ class WiModemEmulator:
         self.slave = None
         self.link_path = None
         self._open_serial()
-        self._register_serial()
+        self._update_serial_events()
 
     def log(self, message):
         if self.log_file is not None:
@@ -83,27 +82,19 @@ class WiModemEmulator:
         self.log("serial %s baud %d echo %s" %
                  (self.slave_path, self.baud, "on" if self.echo else "off"))
 
-    def _register_serial(self):
+    def _update_serial_events(self):
         events = selectors.EVENT_READ
         if self.serial_tx:
             events |= selectors.EVENT_WRITE
-        if self.serial_fd in [k.fd for k in self.selector.get_map().values()]:
-            self.selector.modify(self.serial_fd, events, "serial")
-        else:
-            self.selector.register(self.serial_fd, events, "serial")
-
-    def _update_serial_events(self):
         try:
             key = self.selector.get_key(self.serial_fd)
         except KeyError:
-            return
-        events = selectors.EVENT_READ
-        if self.serial_tx:
-            events |= selectors.EVENT_WRITE
-        if key.events != events:
-            self.selector.modify(self.serial_fd, events, "serial")
+            self.selector.register(self.serial_fd, events, "serial")
+        else:
+            if key.events != events:
+                self.selector.modify(self.serial_fd, events, "serial")
 
-    def _register_net(self):
+    def _update_net_events(self):
         if self.sock is None:
             return
         events = 0
@@ -113,13 +104,11 @@ class WiModemEmulator:
             events |= selectors.EVENT_WRITE
         try:
             key = self.selector.get_key(self.sock)
-            if key.events != events:
-                self.selector.modify(self.sock, events, "net")
         except KeyError:
             self.selector.register(self.sock, events, "net")
-
-    def _update_net_events(self):
-        self._register_net()
+        else:
+            if key.events != events:
+                self.selector.modify(self.sock, events, "net")
 
     def _close_sock(self):
         if self.sock is None:
@@ -182,7 +171,6 @@ class WiModemEmulator:
                 host, port = maybe_host, int(maybe_port)
 
         self._close_sock()
-        self.net_tx.clear()
         self.log("DIAL %s:%d" % (host, port))
         try:
             sock = socket.create_connection((host, port),
@@ -202,7 +190,7 @@ class WiModemEmulator:
         self.pending_plus = 0
         self.escape_deadline = 0.0
         self.last_data_time = time.monotonic()
-        self._register_net()
+        self._update_net_events()
         self.log("CONNECT %d %s:%d" % (self.baud, host, port))
         self.reply("CONNECT %d" % self.baud)
 
@@ -216,10 +204,7 @@ class WiModemEmulator:
         self.reply("NO CARRIER")
 
     def _handle_command_line(self, raw):
-        try:
-            line = raw.decode("ascii", "ignore").strip()
-        except Exception:
-            return
+        line = raw.decode("ascii", "ignore").strip()
         if not line:
             return
         up = line.upper()
@@ -260,7 +245,7 @@ class WiModemEmulator:
                 self.mode = "data"
                 self.pending_plus = 0
                 self.last_data_time = time.monotonic()
-                self._register_net()
+                self._update_net_events()
                 self.reply("CONNECT %d" % self.baud)
             else:
                 self.reply("NO CARRIER")

@@ -48,7 +48,6 @@ ICR_IR      = $80
 ICR_FLG     = $10
 ICR_SP      = $08
 ICR_TB      = $02
-ICR_TA      = $01
 
 CR_START    = $01
 CR_PBON     = $02
@@ -517,10 +516,10 @@ up9600_nmi_startbit:
     jmp up9600_nmi_done
 
 up9600_nmi_bytrdy:
-    ; Deassert RTS as early as possible: VICE polls RTS in its UP9600
-    ; model only every bit period, and writing RTS low while it has
-    ; already started the next byte drops that byte.  A direct constant
-    ; write avoids racing the mainline's RTS update.
+    ; Drop RTS at the high-water mark without a read-modify-write: VICE's
+    ; UP9600 model samples RTS once per bit and discards a byte already in
+    ; flight if RTS goes low too late.  Keep this path short so the mainline
+    ; cannot re-enable RTS underneath us.
     lda up_rtail
     sec
     sbc up_rhead             ; occupancy before storing this byte

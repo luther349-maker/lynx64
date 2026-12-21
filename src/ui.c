@@ -539,28 +539,28 @@ unsigned char ui_select_baud(unsigned char default_index, const char *dial_targe
             continue;
         if (c == 13)                   /* RETURN: accept */
             break;
-        step = 0;
-        if (c == 145 || c == 17) {     /* cursor up / down */
-            step = (c == 145) ? -1 : 1;
-        } else if (c >= '1' && c <= '5') {
+        if (c >= '1' && c <= '5') {
             selected = (unsigned char)(c - '1');
-            draw_baud_screen(selected, dial_target);
-            continue;
         } else {
-            cmd = key_to_cmd(c);
-            if (cmd == 'k')
-                step = -1;
-            else if (cmd == 'j')
-                step = 1;
+            step = 0;
+            if (c == 145 || c == 17)   /* cursor up / down */
+                step = (c == 145) ? -1 : 1;
+            else {
+                cmd = key_to_cmd(c);
+                if (cmd == 'k')
+                    step = -1;
+                else if (cmd == 'j')
+                    step = 1;
+            }
+            if (step == 0)
+                continue;
+            if (step < 0)
+                selected = (selected == 0) ? (BAUD_COUNT - 1)
+                                           : (unsigned char)(selected - 1);
+            else
+                selected = (selected == BAUD_COUNT - 1) ? 0
+                                                        : (unsigned char)(selected + 1);
         }
-        if (step == 0)
-            continue;
-        if (step < 0)
-            selected = (selected == 0) ? (BAUD_COUNT - 1)
-                                       : (unsigned char)(selected - 1);
-        else
-            selected = (selected == BAUD_COUNT - 1) ? 0
-                                                    : (unsigned char)(selected + 1);
         draw_baud_screen(selected, dial_target);
     }
     return selected;
